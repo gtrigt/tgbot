@@ -8,7 +8,7 @@ import logging
 import os
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes
-from telegram.constants import ChatMemberStatus, ParseMode
+from telegram.constants import ChatMemberStatus
 from telegram.error import TelegramError, BadRequest, Forbidden
 from config import BOT_TOKEN
 
@@ -77,8 +77,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     # User hasn't been verified yet, show subscription check
     message_text = (
         "Привет, друг! 😁\n\n"
-        "<b>USCHOOL - школа, где ты можешь найти все необходимое для успешного написания ОГЭ, ЕГЭ, Олимпиад</b>\n\n"
-        "<i>Для получения материалов (ой как много материалов) и продолжения работы с ботом подпишись на наши основные каналы 👇</i>"
+        "USCHOOL - школа, где ты можешь найти все необходимое для успешного написания ОГЭ, ЕГЭ, Олимпиад\n\n"
+        "Для получения материалов (ой как много материалов) и продолжения работы с ботом подпишись на наши основные каналы 👇"
     )
     
     # Create inline keyboard with buttons
@@ -315,12 +315,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 def main() -> None:
     """Start the bot."""
     # Create the Application
-    application = (
-        Application.builder()
-        .token(BOT_TOKEN)
-        .parse_mode(ParseMode.HTML)
-        .build()
-    )
+    application = Application.builder().token(BOT_TOKEN).build()
 
     # Register handlers
     application.add_handler(CommandHandler("start", start))
