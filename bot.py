@@ -418,12 +418,9 @@ async def handle_home(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def handle_join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle join button (placeholder for now)."""
-    query = update.callback_query
-    try:
-        await query.answer("Функция в разработке! Скоро будет доступна 😉")
-    except Exception as e:
-        logger.warning(f"Callback answer failed: {e}")
+    """Handle join button - redirect to free consultation page."""
+    # Simply call the free consultation page
+    await show_free_consultation(update, context)
 
 
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
