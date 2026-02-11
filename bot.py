@@ -908,7 +908,7 @@ async def handle_book_consultation(update: Update, context: ContextTypes.DEFAULT
     # Delete current screen to keep chat clean
     await clear_current_screen(update, context)
     
-    # 1. Send thank you message to the user
+    # 1. Send thank you message to the user with contact info
     thank_you_message = (
         "Благодарим за выбор 🌟\n"
         "В ближайшее время мы с Вами свяжемся для назначения времени! ❤️\n\n"
