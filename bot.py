@@ -12,7 +12,7 @@ from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputMe
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults
 from telegram.constants import ChatMemberStatus, ParseMode
 from telegram.error import TelegramError, BadRequest, Forbidden
-from config import BOT_TOKEN
+from config import BOT_TOKEN, ADMIN_ID
 
 # Thread pool executor for file I/O operations
 _executor = ThreadPoolExecutor(max_workers=4)
@@ -897,6 +897,65 @@ async def handle_magazines(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     context.user_data[f'material_writing_{user_id}'] = magazines_msg.message_id
 
 
+async def handle_book_consultation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle consultation booking: thank user and notify admin."""
+    query = update.callback_query
+    await safe_answer(query)
+    
+    user = update.effective_user
+    user_id = user.id
+    
+    # Delete current screen to keep chat clean
+    await clear_current_screen(update, context)
+    
+    # 1. Send thank you message to the user
+    thank_you_message = (
+        "Благодарим за выбор 🌟\n"
+        "В ближайшее время мы с Вами свяжемся для назначения времени! ❤️\n\n"
+        "Также, вы можете сами написать нам в <b>личные сообщения</b> на случай, если у вас стоит скрытый <i>никнейм профиля</i>: @uschool_manager ✏️"
+    )
+    
+    keyboard = [
+        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    # Send thank you message to user
+    msg = await query.message.reply_text(thank_you_message, reply_markup=reply_markup)
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+    
+    # 2. Send notification to admin (if ADMIN_ID is set)
+    if ADMIN_ID:
+        # Gather all available user information
+        username = f"@{user.username}" if user.username else "Нет username"
+        first_name = user.first_name if user.first_name else "Не указано"
+        last_name = user.last_name if user.last_name else "Не указано"
+        language = user.language_code if user.language_code else "Не указан"
+        
+        # Create admin notification message
+        admin_message = (
+            "🔔 <b>НОВАЯ ЗАПИСЬ НА КОНСУЛЬТАЦИЮ!</b>\n\n"
+            f"<b>User ID:</b> <code>{user_id}</code>\n"
+            f"<b>Username:</b> {username}\n"
+            f"<b>Имя:</b> {first_name}\n"
+            f"<b>Фамилия:</b> {last_name}\n"
+            f"<b>Язык:</b> {language}\n\n"
+            f"<i>Профиль:</i> tg://user?id={user_id}"
+        )
+        
+        try:
+            # Send notification to admin
+            await context.bot.send_message(
+                chat_id=ADMIN_ID,
+                text=admin_message
+            )
+            logger.info(f"✅ Admin notified about booking from user {user_id}")
+        except Exception as e:
+            logger.error(f"❌ Failed to send notification to admin: {e}", exc_info=True)
+    else:
+        logger.warning("⚠️ ADMIN_ID not set - admin notification skipped")
+
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = (
@@ -937,6 +996,7 @@ def main() -> None:
     application.add_handler(CallbackQueryHandler(show_lessons, pattern="^lessons$"))
     application.add_handler(CallbackQueryHandler(show_about, pattern="^about$"))
     application.add_handler(CallbackQueryHandler(show_free_consultation, pattern="^free_lesson$"))
+    application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern="^book_consultation$"))
     application.add_handler(CallbackQueryHandler(handle_home, pattern="^home$"))
     application.add_handler(CallbackQueryHandler(handle_join, pattern="^join$"))
     application.add_handler(CallbackQueryHandler(show_materials, pattern="^materials$"))
