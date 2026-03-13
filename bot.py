@@ -9,7 +9,7 @@ import os
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputMediaPhoto
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
 from telegram.constants import ChatMemberStatus, ParseMode
 from telegram.error import TelegramError, BadRequest, Forbidden
 from config import BOT_TOKEN, ADMIN_ID
@@ -170,6 +170,7 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
         ],
         [InlineKeyboardButton("Полезные материалы 📝", callback_data="materials")],
         [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data="free_lesson")],
+        [InlineKeyboardButton("Задать вопрос ✏️", callback_data="ask_question")],
         [InlineKeyboardButton("О нас 🛋️", callback_data="about")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -406,6 +407,99 @@ async def show_reviews(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     user_id = update.effective_user.id
     msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show FAQ prompt and allow writing a question to manager."""
+    query = update.callback_query
+    await safe_answer(query)
+
+    await clear_current_screen(update, context)
+
+    user_id = update.effective_user.id
+
+    message_text = (
+        "Мы разместили ответы на самые частые вопросы на нашем сайте 👈\n\n"
+        "Если же вы не смогли найти свой вопрос, <b>нажмите на кнопку ниже</b> и напишите свой вопрос!\n"
+        "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
+    )
+
+    keyboard = [
+        [InlineKeyboardButton("Задать свой вопрос!", callback_data="ask_question_write")],
+        [InlineKeyboardButton("Домой 🏠", callback_data="home")],
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def start_ask_question_write(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Ask user to type their question (next message)."""
+    query = update.callback_query
+    await safe_answer(query)
+
+    await clear_current_screen(update, context)
+
+    user_id = update.effective_user.id
+    context.user_data[f'awaiting_question_{user_id}'] = True
+
+    message_text = (
+        "Напишите ваш вопрос одним сообщением в этот чат.\n\n"
+        "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
+    )
+    keyboard = [[InlineKeyboardButton("Домой 🏠", callback_data="home")]]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+
+    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def handle_user_question_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Forward user's typed question to admin with user details."""
+    if not update.message or not update.effective_user:
+        return
+
+    user = update.effective_user
+    user_id = user.id
+
+    if not context.user_data.get(f'awaiting_question_{user_id}'):
+        return
+
+    question_text = (update.message.text or "").strip()
+    if not question_text:
+        return
+
+    context.user_data.pop(f'awaiting_question_{user_id}', None)
+
+    username = f"@{user.username}" if user.username else "Нет username"
+    first_name = user.first_name if user.first_name else "Не указано"
+    last_name = user.last_name if user.last_name else "Не указано"
+    language = user.language_code if user.language_code else "Не указан"
+
+    admin_message = (
+        "❓ <b>НОВЫЙ ВОПРОС ОТ ПОЛЬЗОВАТЕЛЯ</b>\n\n"
+        f"<b>User ID:</b> <code>{user_id}</code>\n"
+        f"<b>Username:</b> {username}\n"
+        f"<b>Имя:</b> {first_name}\n"
+        f"<b>Фамилия:</b> {last_name}\n"
+        f"<b>Язык:</b> {language}\n\n"
+        f"<b>Вопрос:</b>\n{question_text}\n\n"
+        f"<i>Профиль:</i> tg://user?id={user_id}"
+    )
+
+    if ADMIN_ID:
+        try:
+            await context.bot.send_message(chat_id=ADMIN_ID, text=admin_message)
+        except Exception as e:
+            logger.error(f"❌ Failed to send question to admin: {e}", exc_info=True)
+
+    await send_new_screen_text(
+        update,
+        context,
+        "Спасибо! Мы получили ваш вопрос и свяжемся с вами в течение получаса ✏️",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Домой 🏠", callback_data="home")]]),
+    )
 
 
 async def handle_home(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -990,6 +1084,8 @@ def main() -> None:
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CallbackQueryHandler(check_subscription, pattern="^check_subscription$"))
     application.add_handler(CallbackQueryHandler(show_reviews, pattern="^reviews$"))
+    application.add_handler(CallbackQueryHandler(show_ask_question, pattern="^ask_question$"))
+    application.add_handler(CallbackQueryHandler(start_ask_question_write, pattern="^ask_question_write$"))
     application.add_handler(CallbackQueryHandler(show_lessons, pattern="^lessons$"))
     application.add_handler(CallbackQueryHandler(show_about, pattern="^about$"))
     application.add_handler(CallbackQueryHandler(show_free_consultation, pattern="^free_lesson$"))
@@ -1001,6 +1097,7 @@ def main() -> None:
     application.add_handler(CallbackQueryHandler(handle_top25, pattern="^top25$"))
     application.add_handler(CallbackQueryHandler(handle_writing, pattern="^writing$"))
     application.add_handler(CallbackQueryHandler(handle_magazines, pattern="^magazines$"))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_user_question_message))
 
     # Run the bot until the user presses Ctrl-C
     logger.info("Bot is starting...")
