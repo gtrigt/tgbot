@@ -18,3 +18,12 @@ if not BOT_TOKEN:
         "Please create a .env file with your bot token."
     )
 
+# Admin ID for notifications (get your ID from @userinfobot on Telegram)
+ADMIN_ID = os.getenv('ADMIN_ID')
+
+if ADMIN_ID:
+    try:
+        ADMIN_ID = int(ADMIN_ID)
+    except ValueError:
+        raise ValueError("ADMIN_ID must be a valid integer")
+

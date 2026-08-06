@@ -26,7 +26,6 @@ logger = logging.getLogger(__name__)
 
 # Channel usernames
 CHANNEL_ENGLISH = "@uschool_english"
-CHANNEL_ACADEMY = "@uschool_academy"
 
 # Video file path
 WELCOME_VIDEO_PATH = "animation_logo.mp4"
@@ -258,13 +257,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message_text = (
         "Привет, друг! 😁\n\n"
         "<b>USCHOOL - школа, где ты можешь найти все необходимое для успешного написания ОГЭ, ЕГЭ, Олимпиад</b>\n\n"
-        "<i>Для получения материалов (ой как много материалов) и продолжения работы с ботом подпишись на наши основные каналы 👇</i>"
+        "<i>Для получения материалов (ой как много материалов) и продолжения работы с ботом подпишись на наш основной канал 👇</i>"
     )
     
     # Create inline keyboard with buttons
     keyboard = [
         [InlineKeyboardButton("📚 USCHOOL English", url=f"https://t.me/{CHANNEL_ENGLISH[1:]}")],
-        [InlineKeyboardButton("🎓 USCHOOL Academy", url=f"https://t.me/{CHANNEL_ACADEMY[1:]}")],
         [InlineKeyboardButton("✅ Я подписан!", callback_data="check_subscription")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -296,18 +294,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def check_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Check if user is subscribed to both channels."""
+    """Check if user is subscribed to USCHOOL English channel."""
     query = update.callback_query
     await safe_answer(query)
     
     user_id = query.from_user.id
     bot = context.bot
     
-    is_subscribed_english = False
-    is_subscribed_academy = False
     error_message = None
     
-    # Check subscriptions to both channels in parallel
     async def check_channel(channel_name):
         try:
             member = await bot.get_chat_member(channel_name, user_id)
@@ -331,20 +326,10 @@ async def check_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE)
             logger.error(f"Unexpected error checking {channel_name}: {e}", exc_info=True)
             return False, f"Ошибка при проверке {channel_name}: {str(e)}"
     
-    # Run both checks in parallel
-    results = await asyncio.gather(
-        check_channel(CHANNEL_ENGLISH),
-        check_channel(CHANNEL_ACADEMY)
-    )
+    is_subscribed_english, error_english = await check_channel(CHANNEL_ENGLISH)
     
-    is_subscribed_english, error_english = results[0]
-    is_subscribed_academy, error_academy = results[1]
-    
-    # Check for errors
     if error_english:
         error_message = error_english
-    elif error_academy:
-        error_message = error_academy
     
     # If there was an error, show error message
     if error_message:
@@ -352,29 +337,18 @@ async def check_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     
     # Check subscription status
-    if is_subscribed_english and is_subscribed_academy:
-        # User is subscribed to both channels - save status and show main menu
+    if is_subscribed_english:
         context.user_data[f'verified_{user_id}'] = True
-        # Send new message with main menu (can't edit video message, so send new one)
         await show_main_menu(update, context, from_callback=True)
     else:
-        # User is not subscribed to one or both channels
-        missing_channels = []
-        if not is_subscribed_english:
-            missing_channels.append("USCHOOL English")
-        if not is_subscribed_academy:
-            missing_channels.append("USCHOOL Academy")
-        
         message_text = (
-            "❌ Ты ещё не подписан на все каналы!\n\n"
-            f"Пожалуйста, подпишись на: {', '.join(missing_channels)}\n\n"
+            "❌ Ты ещё не подписан на канал!\n\n"
+            "Пожалуйста, подпишись на USCHOOL English\n\n"
             "После подписки нажми кнопку 'Я подписан!' ещё раз."
         )
         
-        # Recreate keyboard
         keyboard = [
             [InlineKeyboardButton("📚 USCHOOL English", url=f"https://t.me/{CHANNEL_ENGLISH[1:]}")],
-            [InlineKeyboardButton("🎓 USCHOOL Academy", url=f"https://t.me/{CHANNEL_ACADEMY[1:]}")],
             [InlineKeyboardButton("✅ Я подписан!", callback_data="check_subscription")]
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
