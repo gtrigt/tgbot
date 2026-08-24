@@ -64,7 +64,17 @@ def _from_update(update) -> tuple[int | None, int | None, str | None]:
         user_id = user_id or getattr(user, "user_id", None)
         first_name = getattr(user, "first_name", None) or getattr(user, "name", None)
 
+    callback = getattr(update, "callback", None)
+    if callback is not None:
+        cb_user = getattr(callback, "user", None)
+        if cb_user is not None:
+            user_id = user_id or getattr(cb_user, "user_id", None)
+            first_name = first_name or getattr(cb_user, "first_name", None)
+
     message = getattr(update, "message", None)
+    if message is None and callback is not None:
+        message = getattr(callback, "message", None)
+
     sender = getattr(message, "sender", None) if message is not None else None
     if sender is not None:
         user_id = user_id or getattr(sender, "user_id", None)
@@ -249,8 +259,61 @@ async def handle_bot_started(bot: Bot, update) -> None:
     )
 
 
+async def _ack(event) -> tuple[int | None, int | None]:
+    """Confirm the tap and return the chat to answer in."""
+    chat_id, user_id, first_name = _from_event(event)
+    if user_id is not None and first_name:
+        _state(user_id)["first_name"] = first_name
+    payload = getattr(getattr(event.update, "callback", None), "payload", None)
+    logger.info("callback payload=%s chat_id=%s user_id=%s", payload, chat_id, user_id)
+    try:
+        await event.answer()
+    except Exception:
+        logger.warning("Could not acknowledge callback %s", payload, exc_info=True)
+    return chat_id, user_id
+
+
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher()
+
+    async def show_lessons(bot: Bot, chat_id: int) -> None:
+        kb = (
+            InlineKeyboardBuilder()
+            .callback("🫶 Бесплатная консультация 🫶", C.CB_FREE_LESSON)
+            .callback("Домой 🏠", C.CB_HOME)
+            .adjust(1, 1)
+            .as_markup()
+        )
+        await _send_text(bot, chat_id=chat_id, text=T.lessons_page(), keyboard=kb)
+
+    async def show_free_lesson(bot: Bot, chat_id: int) -> None:
+        kb = (
+            InlineKeyboardBuilder()
+            .callback("Выбрать время ✏️", C.CB_BOOK_CONSULTATION)
+            .callback("Домой 🏠", C.CB_HOME)
+            .adjust(1, 1)
+            .as_markup()
+        )
+        await _send_text(bot, chat_id=chat_id, text=T.free_consultation_page(), keyboard=kb)
+
+    async def show_materials(bot: Bot, chat_id: int) -> None:
+        kb = (
+            InlineKeyboardBuilder()
+            .callback("Сборник разговорных фраз 🗣️", C.CB_PHRASES)
+            .callback("ТОП-25 Вузов РФ 🏫", C.CB_TOP25)
+            .callback("Writing books📚", C.CB_WRITING)
+            .callback("Magazines 📰", C.CB_MAGAZINES)
+            .callback("Домой 🏠", C.CB_HOME)
+            .adjust(1, 1, 1, 1, 1)
+            .as_markup()
+        )
+        await _send_photo(
+            bot,
+            chat_id=chat_id,
+            photo_path=C.MATERIALS_MENU_IMAGE_PATH,
+            caption=T.materials_menu(),
+            keyboard=kb,
+        )
 
     @dp.message_created(Command("start"))
     @dp.message_created(Text("Начать"))
@@ -267,42 +330,43 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.message_created(Command("help"))
     async def on_help(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _, _ = _from_event(event)
+        if chat_id is None:
             return
-        await event.message.answer(T.help_text(), format=HTML)
+        await _send_text(event.bot, chat_id=chat_id, text=T.help_text())
 
     @dp.message_callback(CallbackData(C.CB_CHECK_SUBSCRIPTION))
     async def on_check_subscription(event):
-        user_id = event.user_id
         bot = event.bot
-        if user_id is None or MAX_CHANNEL_ID is None:
+        chat_id, user_id = await _ack(event)
+        if chat_id is None or user_id is None or MAX_CHANNEL_ID is None:
+            logger.error("Cannot check subscription: chat=%s user=%s channel=%s", chat_id, user_id, MAX_CHANNEL_ID)
             return
-        await event.answer(notification="Проверяем подписку...")
+
         subscribed, error = await is_user_subscribed(bot, MAX_CHANNEL_ID, user_id)
+        logger.info("Subscription check user=%s subscribed=%s error=%s", user_id, subscribed, bool(error))
+
         if error:
-            await _send_text(bot, user_id=user_id, text=error, keyboard=_subscription_keyboard())
+            await _send_text(bot, chat_id=chat_id, text=error, keyboard=_subscription_keyboard())
             return
         if subscribed:
             _state(user_id)["verified"] = True
-            await show_main_menu(bot, chat_id=user_id, user_id=user_id)
+            await show_main_menu(bot, chat_id=chat_id, user_id=user_id)
         else:
-            await _send_text(bot, user_id=user_id, text=T.subscription_failed(), keyboard=_subscription_keyboard())
+            await _send_text(bot, chat_id=chat_id, text=T.subscription_failed(), keyboard=_subscription_keyboard())
 
     @dp.message_callback(CallbackData(C.CB_HOME))
     async def on_home(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
-        await show_main_menu(event.bot, chat_id=user_id, user_id=user_id)
+        await show_main_menu(event.bot, chat_id=chat_id, user_id=user_id or chat_id)
 
     @dp.message_callback(CallbackData(C.CB_REVIEWS))
     async def on_reviews(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         kb = (
             InlineKeyboardBuilder()
             .link("Читать отзывы 📝", C.REVIEWS_URL)
@@ -311,52 +375,41 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, user_id=user_id, text=T.reviews_page(), keyboard=kb)
+        await _send_text(event.bot, chat_id=chat_id, text=T.reviews_page(), keyboard=kb)
 
     @dp.message_callback(CallbackData(C.CB_JOIN))
     async def on_join(event):
-        await on_free_lesson(event)
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
+            return
+        await show_free_lesson(event.bot, chat_id)
 
     @dp.message_callback(CallbackData(C.CB_LESSONS))
     async def on_lessons(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
-        kb = (
-            InlineKeyboardBuilder()
-            .callback("🫶 Бесплатная консультация 🫶", C.CB_FREE_LESSON)
-            .callback("Домой 🏠", C.CB_HOME)
-            .adjust(1, 1)
-            .as_markup()
-        )
-        await _send_text(event.bot, user_id=user_id, text=T.lessons_page(), keyboard=kb)
+        await show_lessons(event.bot, chat_id)
 
     @dp.message_callback(CallbackData(C.CB_TEACHERS))
     async def on_teachers(event):
-        await on_lessons(event)
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
+            return
+        await show_lessons(event.bot, chat_id)
 
     @dp.message_callback(CallbackData(C.CB_FREE_LESSON))
     async def on_free_lesson(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
-        kb = (
-            InlineKeyboardBuilder()
-            .callback("Выбрать время ✏️", C.CB_BOOK_CONSULTATION)
-            .callback("Домой 🏠", C.CB_HOME)
-            .adjust(1, 1)
-            .as_markup()
-        )
-        await _send_text(event.bot, user_id=user_id, text=T.free_consultation_page(), keyboard=kb)
+        await show_free_lesson(event.bot, chat_id)
 
     @dp.message_callback(CallbackData(C.CB_ABOUT))
     async def on_about(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         kb = (
             InlineKeyboardBuilder()
             .callback("🫶 Бесплатная консультация 🫶", C.CB_FREE_LESSON)
@@ -364,14 +417,13 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, user_id=user_id, text=T.about_page(), keyboard=kb)
+        await _send_text(event.bot, chat_id=chat_id, text=T.about_page(), keyboard=kb)
 
     @dp.message_callback(CallbackData(C.CB_ASK_QUESTION))
     async def on_ask_question(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         kb = (
             InlineKeyboardBuilder()
             .callback("Задать свой вопрос!", C.CB_ASK_QUESTION_WRITE)
@@ -379,79 +431,56 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, user_id=user_id, text=T.ask_question_page(), keyboard=kb)
+        await _send_text(event.bot, chat_id=chat_id, text=T.ask_question_page(), keyboard=kb)
 
     @dp.message_callback(CallbackData(C.CB_ASK_QUESTION_WRITE))
     async def on_ask_question_write(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
-        _state(user_id)["awaiting_question"] = True
-        await _send_text(event.bot, user_id=user_id, text=T.ask_question_prompt(), keyboard=_home_keyboard())
+        _state(user_id or chat_id)["awaiting_question"] = True
+        await _send_text(event.bot, chat_id=chat_id, text=T.ask_question_prompt(), keyboard=_home_keyboard())
 
     @dp.message_callback(CallbackData(C.CB_BOOK_CONSULTATION))
     async def on_book_consultation(event):
-        user_id = event.user_id
         bot = event.bot
-        if user_id is None:
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         await _send_text(
             bot,
-            user_id=user_id,
+            chat_id=chat_id,
             text=T.booking_thanks(MAX_MANAGER_CONTACT),
             keyboard=_home_keyboard(),
         )
 
         if MAX_ADMIN_ID:
             user = event.update.callback.user if event.update.callback else None
-            username = getattr(user, "username", None) or "Нет username"
-            first_name = getattr(user, "first_name", None) or "Не указано"
-            last_name = getattr(user, "last_name", None) or "Не указано"
             admin_text = T.admin_booking_message(
-                user_id=user_id,
-                username=username,
-                first_name=first_name,
-                last_name=last_name,
+                user_id=user_id or chat_id,
+                username=getattr(user, "username", None) or "Нет username",
+                first_name=getattr(user, "first_name", None) or "Не указано",
+                last_name=getattr(user, "last_name", None) or "Не указано",
                 language="Не указан",
-                profile_hint=_profile_hint(user_id),
+                profile_hint=_profile_hint(user_id or chat_id),
             )
             try:
                 await bot.send_message(user_id=MAX_ADMIN_ID, text=admin_text, format=HTML)
-            except Exception as exc:
-                logger.error("Failed to notify MAX admin: %s", exc, exc_info=True)
+            except Exception:
+                logger.exception("Failed to notify MAX admin")
 
     @dp.message_callback(CallbackData(C.CB_MATERIALS))
     async def on_materials(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
-        kb = (
-            InlineKeyboardBuilder()
-            .callback("Сборник разговорных фраз 🗣️", C.CB_PHRASES)
-            .callback("ТОП-25 Вузов РФ 🏫", C.CB_TOP25)
-            .callback("Writing books📚", C.CB_WRITING)
-            .callback("Magazines 📰", C.CB_MAGAZINES)
-            .callback("Домой 🏠", C.CB_HOME)
-            .adjust(1, 1, 1, 1, 1)
-            .as_markup()
-        )
-        await _send_photo(
-            event.bot,
-            user_id=user_id,
-            photo_path=C.MATERIALS_MENU_IMAGE_PATH,
-            caption=T.materials_menu(),
-            keyboard=kb,
-        )
+        await show_materials(event.bot, chat_id)
 
     @dp.message_callback(CallbackData(C.CB_PHRASES))
     async def on_phrases(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         kb = (
             InlineKeyboardBuilder()
             .link("Скачать 📥", C.YANDEX_PHRASES_URL)
@@ -459,16 +488,19 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1)
             .as_markup()
         )
-        if os.path.exists(C.PHRASES_COVER_PATH):
-            await _send_photo(event.bot, user_id=user_id, photo_path=C.PHRASES_COVER_PATH, caption="", keyboard=kb)
-        await _send_text(event.bot, user_id=user_id, text=T.phrases_material(), keyboard=kb)
+        await _send_photo(
+            event.bot,
+            chat_id=chat_id,
+            photo_path=C.PHRASES_COVER_PATH,
+            caption=T.phrases_material(),
+            keyboard=kb,
+        )
 
     @dp.message_callback(CallbackData(C.CB_TOP25))
     async def on_top25(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         kb = (
             InlineKeyboardBuilder()
             .link("Скачать 📥", C.YANDEX_TOP25_URL)
@@ -476,16 +508,19 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1)
             .as_markup()
         )
-        if os.path.exists(C.TOP25_COVER_PATH):
-            await _send_photo(event.bot, user_id=user_id, photo_path=C.TOP25_COVER_PATH, caption="", keyboard=kb)
-        await _send_text(event.bot, user_id=user_id, text=T.top25_material(), keyboard=kb)
+        await _send_photo(
+            event.bot,
+            chat_id=chat_id,
+            photo_path=C.TOP25_COVER_PATH,
+            caption=T.top25_material(),
+            keyboard=kb,
+        )
 
     @dp.message_callback(CallbackData(C.CB_WRITING))
     async def on_writing(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         kb = (
             InlineKeyboardBuilder()
             .link("Забрать 📥", C.YANDEX_WRITING_URL)
@@ -493,14 +528,13 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, user_id=user_id, text=T.writing_material(), keyboard=kb)
+        await _send_text(event.bot, chat_id=chat_id, text=T.writing_material(), keyboard=kb)
 
     @dp.message_callback(CallbackData(C.CB_MAGAZINES))
     async def on_magazines(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, _ = await _ack(event)
+        if chat_id is None:
             return
-        await event.answer()
         kb = (
             InlineKeyboardBuilder()
             .link("Забрать 📥", C.YANDEX_MAGAZINES_URL)
@@ -508,42 +542,41 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, user_id=user_id, text=T.magazines_material(), keyboard=kb)
+        await _send_text(event.bot, chat_id=chat_id, text=T.magazines_material(), keyboard=kb)
 
     @dp.message_created()
     async def on_text_message(event):
-        user_id = event.user_id
-        if user_id is None or not _state(user_id).get("awaiting_question"):
+        chat_id, user_id, first_name = _from_event(event)
+        state_key = user_id or chat_id
+        if state_key is None or not _state(state_key).get("awaiting_question"):
             return
-        text = (event.message.body.text if event.message.body else "") or ""
-        text = text.strip()
+
+        message = event.update.message
+        text = ((message.body.text if message and message.body else "") or "").strip()
         if not text or text.startswith("/"):
             return
 
-        _state(user_id).pop("awaiting_question", None)
-        user = event.message.sender
-        username = getattr(user, "username", None) or "Нет username"
-        first_name = getattr(user, "first_name", None) or "Не указано"
-        last_name = getattr(user, "last_name", None) or "Не указано"
+        _state(state_key).pop("awaiting_question", None)
+        sender = getattr(message, "sender", None)
 
         if MAX_ADMIN_ID:
             admin_text = T.admin_question_message(
-                user_id=user_id,
-                username=username,
-                first_name=first_name,
-                last_name=last_name,
+                user_id=state_key,
+                username=getattr(sender, "username", None) or "Нет username",
+                first_name=getattr(sender, "first_name", None) or first_name or "Не указано",
+                last_name=getattr(sender, "last_name", None) or "Не указано",
                 language="Не указан",
                 question_text=text,
-                profile_hint=_profile_hint(user_id),
+                profile_hint=_profile_hint(state_key),
             )
             try:
                 await event.bot.send_message(user_id=MAX_ADMIN_ID, text=admin_text, format=HTML)
-            except Exception as exc:
-                logger.error("Failed to send question to MAX admin: %s", exc, exc_info=True)
+            except Exception:
+                logger.exception("Failed to send question to MAX admin")
 
         await _send_text(
             event.bot,
-            user_id=user_id,
+            chat_id=chat_id,
             text=T.ask_question_thanks(),
             keyboard=_home_keyboard(),
         )
