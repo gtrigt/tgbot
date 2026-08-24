@@ -1,0 +1,15 @@
+[Unit]
+Description=USCHOOL Telegram Bot
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/uschool-bot
+Environment=PATH=/opt/uschool-bot/venv/bin
+ExecStart=/opt/uschool-bot/venv/bin/python bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
