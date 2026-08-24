@@ -537,20 +537,75 @@ def build_dispatcher() -> Dispatcher:
     return dp
 
 
+async def _clear_webhooks(bot: Bot) -> None:
+    try:
+        page = await bot.get_subscriptions()
+        urls = [item.url for item in (page.subscriptions or [])]
+        logger.info("MAX webhooks before polling: %s", urls or "none")
+        for url in urls:
+            try:
+                await bot.delete_webhook(url)
+                logger.info("Deleted MAX webhook %s", url)
+            except Exception:
+                logger.exception("Failed to delete MAX webhook %s", url)
+    except Exception:
+        logger.exception("Failed to list MAX webhooks")
+
+
+async def _poll_updates(bot: Bot, dp: Dispatcher) -> None:
+    logger.info("Polling loop started")
+    while True:
+        try:
+            page = await bot.get_updates(
+                marker=bot.marker_updates,
+                limit=100,
+                timeout=30,
+            )
+            updates = page.updates or []
+            if updates:
+                logger.info("Received %s MAX update(s), marker=%s", len(updates), page.marker)
+            for update in updates:
+                update_type = getattr(update.update_type, "value", update.update_type)
+                logger.info(
+                    "Update type=%s chat_id=%s user_id=%s",
+                    update_type,
+                    update.chat_id,
+                    update.user_id,
+                )
+                try:
+                    await dp.process_update(update, bot=bot)
+                except Exception:
+                    logger.exception("Failed to process MAX update %s", update_type)
+            bot.marker_updates = page.marker
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("MAX get_updates failed")
+            await asyncio.sleep(3)
+
+
 async def main() -> None:
     require_max_config()
-    bot = Bot(token=MAX_BOT_TOKEN)
+    bot = Bot(token=MAX_BOT_TOKEN, auto_check_subscriptions=False)
     dp = build_dispatcher()
 
-    await bot.get_me()
+    me = await bot.get_me()
+    logger.info("MAX bot identity: id=%s username=%s", me.user_id, me.username)
+
+    if MAX_ADMIN_ID:
+        try:
+            await bot.send_message(
+                user_id=MAX_ADMIN_ID,
+                text="✅ MAX-бот запущен. Нажмите «Начать» в этом чате, чтобы проверить ответ.",
+            )
+            logger.info("Startup ping sent to admin %s", MAX_ADMIN_ID)
+        except Exception:
+            logger.exception("Could not send startup ping to admin %s", MAX_ADMIN_ID)
 
     if MAX_USE_POLLING or not WEBHOOK_URL:
-        try:
-            await bot.delete_webhook()
-        except Exception as exc:
-            logger.warning("Could not clear MAX webhook before polling: %s", exc)
+        await _clear_webhooks(bot)
         logger.info("MAX bot starting in polling mode (no domain needed)")
-        await dp.start_polling(bot)
+        await _poll_updates(bot, dp)
         return
 
     await setup_webhook(bot)
