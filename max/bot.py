@@ -49,18 +49,14 @@ def _profile_hint(user_id: int) -> str:
     return f"MAX user id: {user_id}"
 
 
-def _from_event(event) -> tuple[int | None, int | None, str | None]:
-    """MAX Start sends chat_id + user. Do not read event.message — it raises on bot_started."""
-    update = event.update
-    chat_id = event.chat_id
-    user_id = event.user_id
+def _from_update(update) -> tuple[int | None, int | None, str | None]:
+    """Pull chat/user out of any MAX update. bot_started carries user in extra fields."""
+    chat_id = update.chat_id
+    user_id = update.user_id
     first_name = None
 
     extra = getattr(update, "model_extra", None) or {}
     user = getattr(update, "user", None) or extra.get("user")
-    if user is None and isinstance(event.raw_data, dict):
-        user = event.raw_data.get("user")
-
     if isinstance(user, dict):
         user_id = user_id or user.get("user_id")
         first_name = user.get("first_name") or user.get("name")
@@ -74,11 +70,23 @@ def _from_event(event) -> tuple[int | None, int | None, str | None]:
         user_id = user_id or getattr(sender, "user_id", None)
         first_name = first_name or getattr(sender, "first_name", None)
 
+    if message is not None:
+        if chat_id is None:
+            chat_id = getattr(message, "chat_id", None)
+        recipient = getattr(message, "recipient", None)
+        if chat_id is None and recipient is not None:
+            chat_id = getattr(recipient, "chat_id", None)
+
     if chat_id is None:
         chat_id = user_id
     if user_id is None:
         user_id = chat_id
     return chat_id, user_id, first_name
+
+
+def _from_event(event) -> tuple[int | None, int | None, str | None]:
+    """Never read event.message here: the SDK raises when a message is absent."""
+    return _from_update(event.update)
 
 
 def _channel_button_text() -> str:
@@ -226,25 +234,23 @@ async def setup_webhook(bot: Bot) -> None:
     logger.info("Webhook registered: %s", WEBHOOK_URL)
 
 
+async def handle_bot_started(bot: Bot, update) -> None:
+    """The Start button sends bot_started without a message, so it bypasses the Dispatcher."""
+    chat_id, user_id, first_name = _from_update(update)
+    logger.info("bot_started chat_id=%s user_id=%s name=%s", chat_id, user_id, first_name)
+    if chat_id is None:
+        logger.error("bot_started without chat/user id: %s", update)
+        return
+    await show_start_screen(
+        bot,
+        chat_id=chat_id,
+        user_id=user_id or chat_id,
+        first_name=first_name,
+    )
+
+
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher()
-
-    @dp.bot_started()
-    async def on_bot_started(event):
-        try:
-            chat_id, user_id, first_name = _from_event(event)
-            logger.info("bot_started chat_id=%s user_id=%s", chat_id, user_id)
-            if chat_id is None:
-                logger.error("bot_started without chat/user id: %s", event.update)
-                return
-            await show_start_screen(
-                event.bot,
-                chat_id=chat_id,
-                user_id=user_id or chat_id,
-                first_name=first_name,
-            )
-        except Exception:
-            logger.exception("Failed to handle Start button")
 
     @dp.message_created(Command("start"))
     @dp.message_created(Text("Начать"))
@@ -560,8 +566,19 @@ async def _clear_webhooks(bot: Bot) -> None:
         logger.exception("Failed to list MAX webhooks")
 
 
+async def _dispatch_update(bot: Bot, dp: Dispatcher, update) -> None:
+    update_type = getattr(update.update_type, "value", update.update_type)
+    if update_type == UpdateType.BOT_STARTED.value:
+        await handle_bot_started(bot, update)
+        return
+    await dp.process_update(update, bot=bot)
+
+
 async def _poll_updates(bot: Bot, dp: Dispatcher) -> None:
     logger.info("Polling loop started")
+    # bot_started arrives once per user, so a failed batch is retried before moving on.
+    retry_marker: int | None = None
+    retries = 0
     while True:
         try:
             page = await bot.get_updates(
@@ -577,6 +594,8 @@ async def _poll_updates(bot: Bot, dp: Dispatcher) -> None:
             updates = page.updates or []
             if updates:
                 logger.info("Received %s MAX update(s), marker=%s", len(updates), page.marker)
+
+            failed = False
             for update in updates:
                 update_type = getattr(update.update_type, "value", update.update_type)
                 logger.info(
@@ -586,9 +605,25 @@ async def _poll_updates(bot: Bot, dp: Dispatcher) -> None:
                     update.user_id,
                 )
                 try:
-                    await dp.process_update(update, bot=bot)
+                    await _dispatch_update(bot, dp, update)
                 except Exception:
+                    failed = True
                     logger.exception("Failed to process MAX update %s", update_type)
+
+            if failed:
+                if retry_marker == bot.marker_updates:
+                    retries += 1
+                else:
+                    retry_marker = bot.marker_updates
+                    retries = 1
+                if retries < 3:
+                    logger.warning("Retrying batch (attempt %s) without advancing marker", retries)
+                    await asyncio.sleep(2)
+                    continue
+                logger.error("Skipping batch after %s failed attempts", retries)
+
+            retry_marker = None
+            retries = 0
             bot.marker_updates = page.marker
         except asyncio.CancelledError:
             raise
