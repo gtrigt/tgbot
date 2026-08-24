@@ -11,7 +11,7 @@ import os
 from typing import Any
 
 from maxapi import Bot, CallbackData, Command, Dispatcher, InlineKeyboardBuilder, Text
-from maxapi.types import TextFormat
+from maxapi.types import TextFormat, UpdateType
 
 from config import (
     MAX_ADMIN_ID,
@@ -50,12 +50,14 @@ def _profile_hint(user_id: int) -> str:
 
 
 def _from_event(event) -> tuple[int | None, int | None, str | None]:
-    """MAX Start sends chat_id + user, not top-level user_id."""
+    """MAX Start sends chat_id + user. Do not read event.message — it raises on bot_started."""
+    update = event.update
     chat_id = event.chat_id
     user_id = event.user_id
     first_name = None
 
-    user = getattr(event.update, "user", None)
+    extra = getattr(update, "model_extra", None) or {}
+    user = getattr(update, "user", None) or extra.get("user")
     if user is None and isinstance(event.raw_data, dict):
         user = event.raw_data.get("user")
 
@@ -66,7 +68,7 @@ def _from_event(event) -> tuple[int | None, int | None, str | None]:
         user_id = user_id or getattr(user, "user_id", None)
         first_name = getattr(user, "first_name", None) or getattr(user, "name", None)
 
-    message = getattr(event, "message", None)
+    message = getattr(update, "message", None)
     sender = getattr(message, "sender", None) if message is not None else None
     if sender is not None:
         user_id = user_id or getattr(sender, "user_id", None)
@@ -201,13 +203,19 @@ async def show_start_screen(
 
     caption = T.start_unverified()
     keyboard = _subscription_keyboard()
-    # Text first: video upload often fails/hangs and the user sees nothing.
-    await _send_text(bot, chat_id=chat_id, text=caption, keyboard=keyboard)
     if os.path.exists(C.WELCOME_VIDEO_PATH):
         try:
-            await _send_video(bot, chat_id=chat_id, video_path=C.WELCOME_VIDEO_PATH, caption=caption, keyboard=keyboard)
+            await _send_video(
+                bot,
+                chat_id=chat_id,
+                video_path=C.WELCOME_VIDEO_PATH,
+                caption=caption,
+                keyboard=keyboard,
+            )
+            return
         except Exception:
-            logger.exception("Welcome video failed; text already sent")
+            logger.exception("Welcome video failed, falling back to text")
+    await _send_text(bot, chat_id=chat_id, text=caption, keyboard=keyboard)
 
 
 async def setup_webhook(bot: Bot) -> None:
@@ -223,12 +231,12 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.bot_started()
     async def on_bot_started(event):
-        chat_id, user_id, first_name = _from_event(event)
-        logger.info("bot_started chat_id=%s user_id=%s", chat_id, user_id)
-        if chat_id is None:
-            logger.error("bot_started without chat/user id: %s", event.update)
-            return
         try:
+            chat_id, user_id, first_name = _from_event(event)
+            logger.info("bot_started chat_id=%s user_id=%s", chat_id, user_id)
+            if chat_id is None:
+                logger.error("bot_started without chat/user id: %s", event.update)
+                return
             await show_start_screen(
                 event.bot,
                 chat_id=chat_id,
@@ -236,7 +244,7 @@ def build_dispatcher() -> Dispatcher:
                 first_name=first_name,
             )
         except Exception:
-            logger.exception("Failed to handle Start")
+            logger.exception("Failed to handle Start button")
 
     @dp.message_created(Command("start"))
     @dp.message_created(Text("Начать"))
@@ -560,6 +568,11 @@ async def _poll_updates(bot: Bot, dp: Dispatcher) -> None:
                 marker=bot.marker_updates,
                 limit=100,
                 timeout=30,
+                types=[
+                    UpdateType.BOT_STARTED,
+                    UpdateType.MESSAGE_CREATED,
+                    UpdateType.MESSAGE_CALLBACK,
+                ],
             )
             updates = page.updates or []
             if updates:
