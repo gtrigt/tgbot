@@ -10,7 +10,7 @@ import logging
 import os
 from typing import Any
 
-from maxapi import Bot, CallbackData, Command, Dispatcher, InlineKeyboardBuilder
+from maxapi import Bot, CallbackData, Command, Dispatcher, InlineKeyboardBuilder, Text
 from maxapi.types import TextFormat
 
 from config import (
@@ -49,6 +49,36 @@ def _profile_hint(user_id: int) -> str:
     return f"MAX user id: {user_id}"
 
 
+def _from_event(event) -> tuple[int | None, int | None, str | None]:
+    """MAX Start sends chat_id + user, not top-level user_id."""
+    chat_id = event.chat_id
+    user_id = event.user_id
+    first_name = None
+
+    user = getattr(event.update, "user", None)
+    if user is None and isinstance(event.raw_data, dict):
+        user = event.raw_data.get("user")
+
+    if isinstance(user, dict):
+        user_id = user_id or user.get("user_id")
+        first_name = user.get("first_name") or user.get("name")
+    elif user is not None:
+        user_id = user_id or getattr(user, "user_id", None)
+        first_name = getattr(user, "first_name", None) or getattr(user, "name", None)
+
+    message = getattr(event, "message", None)
+    sender = getattr(message, "sender", None) if message is not None else None
+    if sender is not None:
+        user_id = user_id or getattr(sender, "user_id", None)
+        first_name = first_name or getattr(sender, "first_name", None)
+
+    if chat_id is None:
+        chat_id = user_id
+    if user_id is None:
+        user_id = chat_id
+    return chat_id, user_id, first_name
+
+
 def _channel_button_text() -> str:
     return "📚 USCHOOL English"
 
@@ -84,12 +114,14 @@ def _home_keyboard() -> dict[str, Any]:
 async def _send_text(
     bot: Bot,
     *,
-    user_id: int,
+    chat_id: int | None = None,
+    user_id: int | None = None,
     text: str,
     keyboard: dict[str, Any] | None = None,
 ) -> None:
     await bot.send_message(
-        user_id=user_id,
+        chat_id=chat_id,
+        user_id=None if chat_id is not None else user_id,
         text=text,
         keyboard=keyboard,
         format=HTML,
@@ -99,7 +131,8 @@ async def _send_text(
 async def _send_photo(
     bot: Bot,
     *,
-    user_id: int,
+    chat_id: int | None = None,
+    user_id: int | None = None,
     photo_path: str,
     caption: str,
     keyboard: dict[str, Any] | None = None,
@@ -108,7 +141,8 @@ async def _send_photo(
     if os.path.exists(photo_path):
         attachments = [await bot.upload_image(path=photo_path)]
     await bot.send_message(
-        user_id=user_id,
+        chat_id=chat_id,
+        user_id=None if chat_id is not None else user_id,
         text=caption,
         attachments=attachments,
         keyboard=keyboard,
@@ -119,7 +153,8 @@ async def _send_photo(
 async def _send_video(
     bot: Bot,
     *,
-    user_id: int,
+    chat_id: int | None = None,
+    user_id: int | None = None,
     video_path: str,
     caption: str,
     keyboard: dict[str, Any] | None = None,
@@ -128,7 +163,8 @@ async def _send_video(
     if os.path.exists(video_path):
         attachments = [await bot.upload_video(path=video_path)]
     await bot.send_message(
-        user_id=user_id,
+        chat_id=chat_id,
+        user_id=None if chat_id is not None else user_id,
         text=caption,
         attachments=attachments,
         keyboard=keyboard,
@@ -136,10 +172,10 @@ async def _send_video(
     )
 
 
-async def show_main_menu(bot: Bot, user_id: int) -> None:
+async def show_main_menu(bot: Bot, *, chat_id: int, user_id: int) -> None:
     await _send_photo(
         bot,
-        user_id=user_id,
+        chat_id=chat_id,
         photo_path=C.MAIN_MENU_IMAGE_PATH,
         caption=T.main_menu(_first_name_from_id(user_id)),
         keyboard=_main_menu_keyboard(),
@@ -150,19 +186,28 @@ def _first_name_from_id(user_id: int) -> str:
     return _state(user_id).get("first_name", "друг")
 
 
-async def show_start_screen(bot: Bot, user_id: int, first_name: str | None = None) -> None:
+async def show_start_screen(
+    bot: Bot,
+    *,
+    chat_id: int,
+    user_id: int,
+    first_name: str | None = None,
+) -> None:
     if first_name:
         _state(user_id)["first_name"] = first_name
     if _state(user_id).get("verified"):
-        await show_main_menu(bot, user_id)
+        await show_main_menu(bot, chat_id=chat_id, user_id=user_id)
         return
 
     caption = T.start_unverified()
     keyboard = _subscription_keyboard()
+    # Text first: video upload often fails/hangs and the user sees nothing.
+    await _send_text(bot, chat_id=chat_id, text=caption, keyboard=keyboard)
     if os.path.exists(C.WELCOME_VIDEO_PATH):
-        await _send_video(bot, user_id=user_id, video_path=C.WELCOME_VIDEO_PATH, caption=caption, keyboard=keyboard)
-    else:
-        await _send_text(bot, user_id=user_id, text=caption, keyboard=keyboard)
+        try:
+            await _send_video(bot, chat_id=chat_id, video_path=C.WELCOME_VIDEO_PATH, caption=caption, keyboard=keyboard)
+        except Exception:
+            logger.exception("Welcome video failed; text already sent")
 
 
 async def setup_webhook(bot: Bot) -> None:
@@ -178,18 +223,33 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.bot_started()
     async def on_bot_started(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, user_id, first_name = _from_event(event)
+        logger.info("bot_started chat_id=%s user_id=%s", chat_id, user_id)
+        if chat_id is None:
+            logger.error("bot_started without chat/user id: %s", event.update)
             return
-        await show_start_screen(event.bot, user_id)
+        try:
+            await show_start_screen(
+                event.bot,
+                chat_id=chat_id,
+                user_id=user_id or chat_id,
+                first_name=first_name,
+            )
+        except Exception:
+            logger.exception("Failed to handle Start")
 
     @dp.message_created(Command("start"))
+    @dp.message_created(Text("Начать"))
     async def on_start(event):
-        user_id = event.user_id
-        if user_id is None:
+        chat_id, user_id, first_name = _from_event(event)
+        if chat_id is None:
             return
-        first_name = event.message.sender.first_name if event.message.sender else None
-        await show_start_screen(event.bot, user_id, first_name=first_name)
+        await show_start_screen(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id or chat_id,
+            first_name=first_name,
+        )
 
     @dp.message_created(Command("help"))
     async def on_help(event):
@@ -211,7 +271,7 @@ def build_dispatcher() -> Dispatcher:
             return
         if subscribed:
             _state(user_id)["verified"] = True
-            await show_main_menu(bot, user_id)
+            await show_main_menu(bot, chat_id=user_id, user_id=user_id)
         else:
             await _send_text(bot, user_id=user_id, text=T.subscription_failed(), keyboard=_subscription_keyboard())
 
@@ -221,7 +281,7 @@ def build_dispatcher() -> Dispatcher:
         if user_id is None:
             return
         await event.answer()
-        await show_main_menu(event.bot, user_id)
+        await show_main_menu(event.bot, chat_id=user_id, user_id=user_id)
 
     @dp.message_callback(CallbackData(C.CB_REVIEWS))
     async def on_reviews(event):
