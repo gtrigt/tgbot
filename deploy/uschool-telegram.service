@@ -4,9 +4,10 @@ After=network.target
 
 [Service]
 Type=simple
-User=www-data
+User=root
 WorkingDirectory=/opt/uschool-bot
 Environment=PATH=/opt/uschool-bot/venv/bin
+EnvironmentFile=-/opt/uschool-bot/bot.env
 ExecStart=/opt/uschool-bot/venv/bin/python bot.py
 Restart=always
 RestartSec=5

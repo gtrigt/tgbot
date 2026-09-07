@@ -1,12 +1,13 @@
 [Unit]
-Description=USCHOOL MAX Bot (webhook)
+Description=USCHOOL MAX Bot
 After=network.target
 
 [Service]
 Type=simple
-User=www-data
+User=root
 WorkingDirectory=/opt/uschool-bot
 Environment=PATH=/opt/uschool-bot/venv/bin
+EnvironmentFile=-/opt/uschool-bot/bot.env
 ExecStart=/opt/uschool-bot/venv/bin/python -m max.bot
 Restart=always
 RestartSec=5

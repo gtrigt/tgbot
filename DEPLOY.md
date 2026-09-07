@@ -1,89 +1,121 @@
 # USCHOOL Bots — Telegram + MAX
 
-Два бота в одном репозитории: Telegram (polling) и MAX (webhook).
-
-## Структура
+Два бота в одном репозитории. Оба работают на одном VPS, домен не нужен.
 
 ```
-bot.py              # Telegram (как раньше: python bot.py)
-max/bot.py          # MAX (python -m max.bot)
+bot.py              # Telegram: python bot.py
+max/bot.py          # MAX:      python -m max.bot
 core/               # Общие тексты и константы
 materials/          # Медиафайлы для обоих ботов
+deploy/             # systemd-сервисы
 ```
 
-## 1. Установка на VPS
+## Установка на чистый сервер
+
+Всё выполняется от `root` по SSH. Проверено на Ubuntu / Debian.
+
+### 1. Системные пакеты
 
 ```bash
-cd /opt
-git clone <your-repo-url> uschool-bot
-cd uschool-bot
+apt update
+apt install -y git python3 python3-venv python3-pip
+```
+
+### 2. Код
+
+```bash
+git clone https://github.com/gtrigt/tgbot.git /opt/uschool-bot
+cd /opt/uschool-bot
+```
+
+### 3. Виртуальное окружение
+
+```bash
 python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example bot.env
-nano bot.env   # заполните токены
+venv/bin/pip install --upgrade pip
+venv/bin/pip install -r requirements.txt
 ```
 
-## 2. Переменные окружения (bot.env)
+### 4. Секреты
 
-**Telegram** (уже работает):
-- `BOT_TOKEN` — токен от @BotFather
-- `ADMIN_ID` — ваш Telegram ID
-- `CHANNEL_ENGLISH` — `@uschool_english`
+Файл `bot.env` в git не хранится — его нужно принести отдельно.
 
-**MAX** (новое):
-- `MAX_BOT_TOKEN` — токен из dev.max.ru
-- `MAX_CHANNEL_ID` — числовой ID канала в MAX
-- `MAX_CHANNEL_LINK` — ссылка на канал для кнопки «Подписаться»
-- `MAX_ADMIN_ID` — ваш ID в MAX (или оставьте пустым — возьмётся ADMIN_ID)
-- `WEBHOOK_URL` — `https://ваш-домен.ru/webhook`
-- `WEBHOOK_SECRET` — случайная строка для проверки запросов
-
-## 3. MAX: подготовка канала
-
-1. Добавьте бота **администратором** в канал USCHOOL в MAX
-2. Узнайте `MAX_CHANNEL_ID` (через API или события бота)
-3. Укажите ссылку на канал в `MAX_CHANNEL_LINK`
-
-## 4. SSL и nginx для webhook
+С локального компьютера (выполнять **на своей машине**, не на сервере):
 
 ```bash
-sudo apt install nginx certbot python3-certbot-nginx
-sudo certbot --nginx -d bot.your-domain.ru
-sudo cp deploy/nginx-max-webhook.conf /etc/nginx/sites-available/uschool-max
-sudo ln -s /etc/nginx/sites-available/uschool-max /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
+scp bot.env root@IP_СЕРВЕРА:/opt/uschool-bot/bot.env
 ```
 
-## 5. Systemd — оба бота параллельно
+Либо создать на сервере: `nano /opt/uschool-bot/bot.env`, взяв за образец `.env.example`.
+
+Затем закрыть доступ:
 
 ```bash
-sudo cp deploy/uschool-telegram.service /etc/systemd/system/
-sudo cp deploy/uschool-max.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable uschool-telegram uschool-max
-sudo systemctl start uschool-telegram uschool-max
-sudo systemctl status uschool-telegram uschool-max
+chmod 600 /opt/uschool-bot/bot.env
 ```
 
-## 6. Локальный запуск
+Обязательные переменные:
+
+| Переменная | Назначение |
+| --- | --- |
+| `BOT_TOKEN` | токен Telegram-бота |
+| `ADMIN_ID` | ваш Telegram ID для уведомлений |
+| `MAX_BOT_TOKEN` | токен бота MAX из dev.max.ru |
+| `MAX_ADMIN_ID` | ваш ID в MAX |
+| `MAX_CHANNEL_ID` | числовой ID канала в MAX |
+| `MAX_CHANNEL_LINK` | ссылка на канал для кнопки подписки |
+| `MAX_USE_POLLING` | `true` — работа без домена |
+
+### 5. Проверка конфигурации
 
 ```bash
-# Telegram (как раньше)
-python bot.py
-
-# MAX (нужны MAX_BOT_TOKEN, MAX_CHANNEL_ID, WEBHOOK_URL)
-python -m max.bot
+cd /opt/uschool-bot
+venv/bin/python -c "
+from config import BOT_TOKEN, ADMIN_ID, MAX_BOT_TOKEN, MAX_CHANNEL_ID, MAX_ADMIN_ID, MAX_USE_POLLING
+print('telegram token:', bool(BOT_TOKEN), '| admin:', ADMIN_ID)
+print('max token:', bool(MAX_BOT_TOKEN), '| channel:', MAX_CHANNEL_ID, '| admin:', MAX_ADMIN_ID)
+print('polling:', MAX_USE_POLLING)
+"
 ```
 
-## 7. Проверка
+Все значения должны быть заполнены, `polling` — `True`.
+
+### 6. Автозапуск
+
+```bash
+cd /opt/uschool-bot
+cp deploy/uschool-telegram.service /etc/systemd/system/
+cp deploy/uschool-max.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now uschool-telegram uschool-max
+systemctl status uschool-telegram uschool-max --no-pager
+```
+
+Оба сервиса должны быть `active (running)`.
+
+### 7. Проверка работы
 
 - Telegram: `/start` → подписка → меню
-- MAX: открыть бота в приложении → старт → подписка → меню
-- Запись на консультацию и «Задать вопрос» → уведомление админу
+- MAX: открыть бота → «Начать» → подписка → меню
+- «Запись на консультацию» → уведомление приходит админу
 
-## Важно
+## Обслуживание
 
-- Telegram-бот **не изменил** способ запуска: `python bot.py`
-- MAX требует **HTTPS webhook** — polling только для тестов
-- Тексты правятся в `core/texts.py` — обновляются оба бота
+```bash
+# логи
+journalctl -u uschool-telegram -n 50 --no-pager
+journalctl -u uschool-max -n 50 -f
+
+# обновление кода
+cd /opt/uschool-bot && git pull
+venv/bin/pip install -r requirements.txt
+systemctl restart uschool-telegram uschool-max
+```
+
+## Важное
+
+- Путь `/opt/uschool-bot` зашит в сервис-файлы. При другом пути поправьте `WorkingDirectory` и `ExecStart`.
+- Бот MAX должен быть **администратором канала**, иначе проверка подписки не работает.
+- Кнопка «Начать» в MAX приходит один раз на пользователя. Для повторной проверки удалите чат с ботом.
+- Тексты правятся в `core/texts.py` — меняются сразу в обоих ботах.
+- Webhook для MAX не нужен. Он описан в `deploy/nginx-max-webhook.conf`, если позже понадобится домен.
