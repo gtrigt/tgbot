@@ -673,16 +673,6 @@ async def main() -> None:
     me = await bot.get_me()
     logger.info("MAX bot identity: id=%s username=%s", me.user_id, me.username)
 
-    if MAX_ADMIN_ID:
-        try:
-            await bot.send_message(
-                user_id=MAX_ADMIN_ID,
-                text="✅ MAX-бот запущен. Нажмите «Начать» в этом чате, чтобы проверить ответ.",
-            )
-            logger.info("Startup ping sent to admin %s", MAX_ADMIN_ID)
-        except Exception:
-            logger.exception("Could not send startup ping to admin %s", MAX_ADMIN_ID)
-
     if MAX_USE_POLLING or not WEBHOOK_URL:
         await _clear_webhooks(bot)
         logger.info("MAX bot starting in polling mode (no domain needed)")
@@ -701,4 +691,10 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        logger.info("MAX bot stopped")
+    except BaseException:
+        logger.exception("MAX bot crashed, process is exiting")
+        raise
