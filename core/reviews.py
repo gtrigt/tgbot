@@ -16,15 +16,15 @@ class ReviewSlide:
     caption: str
 
 
-# TODO: replace placeholders with real review screenshots and clips
+# The first slide is Ksenia's review. The photo lives at materials/reviews/ksenia_review.png.
 SLIDES: list[ReviewSlide] = [
     ReviewSlide(
         kind="photo",
-        path="materials/main_page1.png",
+        path="materials/reviews/ksenia_review.png",
         caption=(
-            "<b>Алина, 11 класс — ЕГЭ 94 балла</b>\n\n"
-            "<i>«Пришла с 60 баллов на пробнике. За год разобрали все части экзамена, "
-            "и writing из самой страшной части стал самой любимой»</i> ⭐️"
+            "Ксения\n"
+            "- Призер ВсОШ по Английскому языку 🏆\n"
+            "- Призер нескольких Перечневых Олимпиад за 2024/2025 и 2025/2026 годы 🥇"
         ),
     ),
     ReviewSlide(
