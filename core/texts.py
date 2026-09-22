@@ -264,11 +264,18 @@ def magazines_material() -> str:
     )
 
 
+def _closed_profile_note(manager_contact: str) -> str:
+    return (
+        "<b>Важно:</b> если у вас стоит закрытый профиль, мы не сможем связаться с вами. "
+        f"В таком случае напишите нам самостоятельно, пожалуйста: {manager_contact} ✏️"
+    )
+
+
 def booking_thanks(manager_contact: str) -> str:
     return (
         "Благодарим за выбор 🌟\n"
         "В ближайшее время мы с Вами свяжемся для назначения времени! ❤️\n\n"
-        f"Также, вы можете сами написать нам в <b>личные сообщения</b> на случай, если у вас стоит скрытый <i>никнейм профиля</i>: {manager_contact} ✏️"
+        f"{_closed_profile_note(manager_contact)}"
     )
 
 
@@ -276,7 +283,7 @@ def course_booking_thanks(manager_contact: str) -> str:
     return (
         "Благодарим за запись на курс 🌟\n"
         "В ближайшее время мы с Вами свяжемся, чтобы обсудить детали! ❤️\n\n"
-        f"Также, вы можете сами написать нам в <b>личные сообщения</b> на случай, если у вас стоит скрытый <i>никнейм профиля</i>: {manager_contact} ✏️"
+        f"{_closed_profile_note(manager_contact)}"
     )
 
 
