@@ -12,7 +12,7 @@ from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputMe
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
 from telegram.constants import ChatAction, ChatMemberStatus, ParseMode
 from telegram.error import TelegramError, BadRequest, Forbidden
-from config import BOT_TOKEN, ADMIN_ID, CHANNEL_ENGLISH, MANAGER_CONTACT
+from config import BOT_TOKEN, ADMIN_ID, CHANNEL_ENGLISH, MANAGER_CONTACT, ENV_FILE
 from core import constants as C
 from core import reviews as R
 from core import texts as T
@@ -1340,7 +1340,10 @@ def main() -> None:
     if ADMIN_ID:
         logger.info("Bookings will be sent to Telegram admin %s", ADMIN_ID)
     else:
-        logger.warning("ADMIN_ID is empty. Consultation and course bookings will not reach an admin.")
+        logger.warning(
+            "ADMIN_ID is empty. Add a line ADMIN_ID=<your numeric Telegram id> to %s and restart.",
+            ENV_FILE,
+        )
     from telegram.request import HTTPXRequest
     
     # OPTIMIZED: Custom request with larger connection pool and better timeouts

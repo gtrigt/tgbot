@@ -3,51 +3,59 @@ Configuration for USCHOOL Telegram and MAX bots.
 """
 
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 
-load_dotenv('.env')
-load_dotenv('bot.env')
+ROOT = Path(__file__).resolve().parent
+ENV_FILE = ROOT / "bot.env"
+
+# The file next to the code wins, including when systemd left a variable empty.
+load_dotenv(ROOT / ".env", override=True)
+load_dotenv(ENV_FILE, override=True)
+
+
+def _setting(name: str) -> str | None:
+    raw = os.getenv(name)
+    if raw is None:
+        return None
+    raw = raw.strip().strip('"').strip("'")
+    return raw or None
+
+
+def _setting_int(name: str) -> int | None:
+    raw = _setting(name)
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a number, got {raw!r}. Check {ENV_FILE}.") from None
+
 
 # --- Telegram ---
-BOT_TOKEN = os.getenv('BOT_TOKEN')
-ADMIN_ID = os.getenv('ADMIN_ID')
-CHANNEL_ENGLISH = os.getenv('CHANNEL_ENGLISH', '@uschool_english')
-MANAGER_CONTACT = os.getenv('MANAGER_CONTACT', '@uschool_manager')
-
-if ADMIN_ID:
-    try:
-        ADMIN_ID = int(ADMIN_ID)
-    except ValueError:
-        raise ValueError("ADMIN_ID must be a valid integer")
+BOT_TOKEN = _setting("BOT_TOKEN")
+ADMIN_ID = _setting_int("ADMIN_ID")
+CHANNEL_ENGLISH = _setting("CHANNEL_ENGLISH") or "@uschool_english"
+MANAGER_CONTACT = _setting("MANAGER_CONTACT") or "@uschool_manager"
 
 # --- MAX (optional until max bot is started) ---
-MAX_BOT_TOKEN = os.getenv('MAX_BOT_TOKEN')
-MAX_ADMIN_ID = os.getenv('MAX_ADMIN_ID')
-MAX_CHANNEL_ID = os.getenv('MAX_CHANNEL_ID')
-MAX_CHANNEL_LINK = os.getenv('MAX_CHANNEL_LINK', '')
-MAX_MANAGER_CONTACT = os.getenv('MAX_MANAGER_CONTACT', MANAGER_CONTACT)
+MAX_BOT_TOKEN = _setting("MAX_BOT_TOKEN")
+MAX_ADMIN_ID = _setting_int("MAX_ADMIN_ID")
+MAX_CHANNEL_ID = _setting_int("MAX_CHANNEL_ID")
+MAX_CHANNEL_LINK = _setting("MAX_CHANNEL_LINK") or ""
+MAX_MANAGER_CONTACT = _setting("MAX_MANAGER_CONTACT") or MANAGER_CONTACT
 
-WEBHOOK_HOST = os.getenv('WEBHOOK_HOST', '0.0.0.0')
-WEBHOOK_PORT = int(os.getenv('WEBHOOK_PORT', '8080'))
-WEBHOOK_PATH = os.getenv('WEBHOOK_PATH', '/webhook')
-WEBHOOK_URL = os.getenv('WEBHOOK_URL')
-WEBHOOK_SECRET = os.getenv('WEBHOOK_SECRET')
+WEBHOOK_HOST = _setting("WEBHOOK_HOST") or "0.0.0.0"
+WEBHOOK_PORT = int(_setting("WEBHOOK_PORT") or "8080")
+WEBHOOK_PATH = _setting("WEBHOOK_PATH") or "/webhook"
+WEBHOOK_URL = _setting("WEBHOOK_URL")
+WEBHOOK_SECRET = _setting("WEBHOOK_SECRET")
 # true = like Telegram: bot asks MAX for new messages. No domain needed.
-MAX_USE_POLLING = os.getenv('MAX_USE_POLLING', 'true').lower() in ('1', 'true', 'yes')
+MAX_USE_POLLING = (_setting("MAX_USE_POLLING") or "true").lower() in ("1", "true", "yes")
 
-if MAX_ADMIN_ID:
-    try:
-        MAX_ADMIN_ID = int(MAX_ADMIN_ID)
-    except ValueError:
-        raise ValueError("MAX_ADMIN_ID must be a valid integer")
-else:
+if MAX_ADMIN_ID is None:
     MAX_ADMIN_ID = ADMIN_ID
-
-if MAX_CHANNEL_ID:
-    try:
-        MAX_CHANNEL_ID = int(MAX_CHANNEL_ID)
-    except ValueError:
-        raise ValueError("MAX_CHANNEL_ID must be a valid integer")
 
 
 def require_telegram_config() -> None:
