@@ -64,9 +64,7 @@ BTN_CHOOSE_TARIFF = "Выбрать тариф ⬅️"
 BTN_TARIFF_STANDARD = "Стандарт 🍏"
 BTN_TARIFF_PRO = "Про 🫐"
 BTN_TARIFF_VIP = "VIP 🎁"
-# Custom emoji icons on the ЕГЭ buttons. Telegram draws this icon before the label.
-EMOJI_BTN_CHOOSE_TARIFF = "5341681006770412781"
-EMOJI_BTN_SCHEDULE = "5413879192267805083"
+# Custom emoji icons on Стандарт / Про / VIP. Telegram draws this icon before the label.
 EMOJI_BTN_TARIFF_STANDARD = "5235745573990054257"
 EMOJI_BTN_TARIFF_PRO = "5237847848812298572"
 EMOJI_BTN_TARIFF_VIP = "5429286352355091905"
