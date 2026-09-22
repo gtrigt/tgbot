@@ -124,6 +124,38 @@ def _ege_keyboard() -> dict[str, Any]:
     )
 
 
+def _tariff_choice_keyboard() -> dict[str, Any]:
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_TARIFF_STANDARD, C.CB_TARIFF_STANDARD)
+        .callback(C.BTN_TARIFF_PRO, C.CB_TARIFF_PRO)
+        .callback(C.BTN_TARIFF_VIP, C.CB_TARIFF_VIP)
+        .callback(C.BTN_BACK, C.CB_TARIFF_BACK)
+        .adjust(1, 1, 1, 1)
+        .as_markup()
+    )
+
+
+async def _swap_ege_keyboard(bot: Bot, user_id: int | None, keyboard: dict[str, Any]) -> None:
+    """Keep the tariff text and replace only its buttons."""
+    if user_id is None:
+        return
+    message_id = _state(user_id).get("screen_message_id")
+    if not message_id:
+        logger.warning("No screen message to swap tariff buttons for user %s", user_id)
+        return
+    try:
+        await bot.edit_message(
+            message_id=str(message_id),
+            text=T.course_ege_page(for_max=True),
+            keyboard=keyboard,
+            format=HTML,
+            notify=False,
+        )
+    except Exception:
+        logger.warning("Could not swap MAX tariff buttons", exc_info=True)
+
+
 def _profile_hint(user_id: int) -> str:
     return f"MAX user id: {user_id}"
 
@@ -607,10 +639,29 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.message_callback(CallbackData(C.CB_CHOOSE_TARIFF))
     async def on_choose_tariff(event):
-        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
-        await show_stub(event.bot, chat_id, user_id or chat_id, "Выбор тарифа", C.CB_COURSE_EGE)
+        await _swap_ege_keyboard(event.bot, user_id or chat_id, _tariff_choice_keyboard())
+
+    @dp.message_callback(CallbackData(C.CB_TARIFF_BACK))
+    async def on_tariff_back(event):
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
+            return
+        await _swap_ege_keyboard(event.bot, user_id or chat_id, _ege_keyboard())
+
+    @dp.message_callback(CallbackData(C.CB_TARIFF_STANDARD))
+    async def on_tariff_standard(event):
+        await _ack(event)
+
+    @dp.message_callback(CallbackData(C.CB_TARIFF_PRO))
+    async def on_tariff_pro(event):
+        await _ack(event)
+
+    @dp.message_callback(CallbackData(C.CB_TARIFF_VIP))
+    async def on_tariff_vip(event):
+        await _ack(event)
 
     @dp.message_callback(CallbackData(C.CB_COURSE))
     async def on_course(event):

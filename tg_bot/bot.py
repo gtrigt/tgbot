@@ -574,6 +574,18 @@ def course_ege_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def tariff_choice_keyboard() -> InlineKeyboardMarkup:
+    """Replaces the ЕГЭ buttons in place. The message text stays as it is."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(C.BTN_TARIFF_STANDARD, callback_data=C.CB_TARIFF_STANDARD)],
+            [InlineKeyboardButton(C.BTN_TARIFF_PRO, callback_data=C.CB_TARIFF_PRO)],
+            [InlineKeyboardButton(C.BTN_TARIFF_VIP, callback_data=C.CB_TARIFF_VIP)],
+            [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_TARIFF_BACK)],
+        ]
+    )
+
+
 async def show_course_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Ask which exam the user is preparing for before signing up for a course."""
     query = update.callback_query
@@ -661,8 +673,31 @@ async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await show_stub(update, context, "Расписание занятий", back)
 
 
+async def _swap_reply_markup(query, reply_markup: InlineKeyboardMarkup) -> None:
+    """Change only the buttons on the current message."""
+    try:
+        await query.edit_message_reply_markup(reply_markup=reply_markup)
+    except BadRequest as e:
+        logger.warning("Could not swap buttons: %s", e)
+
+
 async def show_choose_tariff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_stub(update, context, "Выбор тарифа", C.CB_COURSE_EGE)
+    """Keep the tariff text and show Standard / Pro / VIP instead."""
+    query = update.callback_query
+    await safe_answer(query)
+    await _swap_reply_markup(query, tariff_choice_keyboard())
+
+
+async def hide_tariff_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Return the original buttons under the same tariff message."""
+    query = update.callback_query
+    await safe_answer(query)
+    await _swap_reply_markup(query, course_ege_keyboard())
+
+
+async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The three tariffs are on the keyboard; their screens are not written yet."""
+    await safe_answer(update.callback_query)
 
 
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1279,6 +1314,13 @@ def main() -> None:
     application.add_handler(CallbackQueryHandler(show_lessons, pattern=f"^{C.CB_LESSONS}$"))
     application.add_handler(CallbackQueryHandler(show_schedule, pattern=f"^{C.CB_SCHEDULE}$"))
     application.add_handler(CallbackQueryHandler(show_choose_tariff, pattern=f"^{C.CB_CHOOSE_TARIFF}$"))
+    application.add_handler(CallbackQueryHandler(hide_tariff_choice, pattern=f"^{C.CB_TARIFF_BACK}$"))
+    application.add_handler(
+        CallbackQueryHandler(
+            handle_tariff_option,
+            pattern=f"^({C.CB_TARIFF_STANDARD}|{C.CB_TARIFF_PRO}|{C.CB_TARIFF_VIP})$",
+        )
+    )
     application.add_handler(CallbackQueryHandler(show_about, pattern=f"^{C.CB_ABOUT}$"))
     application.add_handler(CallbackQueryHandler(show_free_consultation, pattern=f"^{C.CB_FREE_LESSON}$"))
     application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern=f"^{C.CB_BOOK_CONSULTATION}$"))
