@@ -559,12 +559,30 @@ def remember_schedule_origin(context: ContextTypes.DEFAULT_TYPE, user_id: int, s
     context.user_data[f'schedule_origin_{user_id}'] = section
 
 
-def course_ege_keyboard() -> InlineKeyboardMarkup:
-    """Buttons under the ЕГЭ tariff text. Emoji follows the words."""
+def course_ege_keyboard(*, custom_emoji: bool = True) -> InlineKeyboardMarkup:
+    """Buttons under the ЕГЭ tariff text.
+
+    A custom emoji on a Telegram button can only stand before the words.
+    Without it, the ordinary emoji stays at the end of the label.
+    """
+    if custom_emoji:
+        choose = InlineKeyboardButton(
+            "Выбрать тариф",
+            callback_data=C.CB_CHOOSE_TARIFF,
+            icon_custom_emoji_id=C.EMOJI_BTN_CHOOSE_TARIFF,
+        )
+        schedule = InlineKeyboardButton(
+            "Расписание",
+            callback_data=C.CB_SCHEDULE,
+            icon_custom_emoji_id=C.EMOJI_BTN_SCHEDULE,
+        )
+    else:
+        choose = InlineKeyboardButton(C.BTN_CHOOSE_TARIFF, callback_data=C.CB_CHOOSE_TARIFF)
+        schedule = InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton(C.BTN_CHOOSE_TARIFF, callback_data=C.CB_CHOOSE_TARIFF)],
-            [InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)],
+            [choose],
+            [schedule],
             [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
             [
                 InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_COURSE),
@@ -574,13 +592,33 @@ def course_ege_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def tariff_choice_keyboard() -> InlineKeyboardMarkup:
+def tariff_choice_keyboard(*, custom_emoji: bool = True) -> InlineKeyboardMarkup:
     """Replaces the ЕГЭ buttons in place. The message text stays as it is."""
+    if custom_emoji:
+        standard = InlineKeyboardButton(
+            "Стандарт",
+            callback_data=C.CB_TARIFF_STANDARD,
+            icon_custom_emoji_id=C.EMOJI_BTN_TARIFF_STANDARD,
+        )
+        pro = InlineKeyboardButton(
+            "Про",
+            callback_data=C.CB_TARIFF_PRO,
+            icon_custom_emoji_id=C.EMOJI_BTN_TARIFF_PRO,
+        )
+        vip = InlineKeyboardButton(
+            "VIP",
+            callback_data=C.CB_TARIFF_VIP,
+            icon_custom_emoji_id=C.EMOJI_BTN_TARIFF_VIP,
+        )
+    else:
+        standard = InlineKeyboardButton(C.BTN_TARIFF_STANDARD, callback_data=C.CB_TARIFF_STANDARD)
+        pro = InlineKeyboardButton(C.BTN_TARIFF_PRO, callback_data=C.CB_TARIFF_PRO)
+        vip = InlineKeyboardButton(C.BTN_TARIFF_VIP, callback_data=C.CB_TARIFF_VIP)
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton(C.BTN_TARIFF_STANDARD, callback_data=C.CB_TARIFF_STANDARD)],
-            [InlineKeyboardButton(C.BTN_TARIFF_PRO, callback_data=C.CB_TARIFF_PRO)],
-            [InlineKeyboardButton(C.BTN_TARIFF_VIP, callback_data=C.CB_TARIFF_VIP)],
+            [standard],
+            [pro],
+            [vip],
             [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_TARIFF_BACK)],
         ]
     )
@@ -647,14 +685,14 @@ async def show_course_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     try:
         msg = await query.message.reply_text(
             T.course_ege_page(),
-            reply_markup=course_ege_keyboard(),
+            reply_markup=course_ege_keyboard(custom_emoji=True),
         )
     except BadRequest as e:
         # Without Premium Telegram rejects the whole message, custom emoji included.
         logger.warning("ЕГЭ page with custom emoji was rejected, sending fallback: %s", e)
         msg = await query.message.reply_text(
             T.course_ege_page(for_max=True),
-            reply_markup=course_ege_keyboard(),
+            reply_markup=course_ege_keyboard(custom_emoji=False),
         )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
@@ -673,26 +711,38 @@ async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await show_stub(update, context, "Расписание занятий", back)
 
 
-async def _swap_reply_markup(query, reply_markup: InlineKeyboardMarkup) -> None:
+async def _swap_reply_markup(query, reply_markup: InlineKeyboardMarkup, fallback: InlineKeyboardMarkup) -> None:
     """Change only the buttons on the current message."""
     try:
         await query.edit_message_reply_markup(reply_markup=reply_markup)
     except BadRequest as e:
-        logger.warning("Could not swap buttons: %s", e)
+        logger.warning("Custom button emoji was rejected, swapping plain buttons: %s", e)
+        try:
+            await query.edit_message_reply_markup(reply_markup=fallback)
+        except BadRequest as fallback_error:
+            logger.warning("Could not swap buttons: %s", fallback_error)
 
 
 async def show_choose_tariff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Keep the tariff text and show Standard / Pro / VIP instead."""
     query = update.callback_query
     await safe_answer(query)
-    await _swap_reply_markup(query, tariff_choice_keyboard())
+    await _swap_reply_markup(
+        query,
+        tariff_choice_keyboard(custom_emoji=True),
+        tariff_choice_keyboard(custom_emoji=False),
+    )
 
 
 async def hide_tariff_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Return the original buttons under the same tariff message."""
     query = update.callback_query
     await safe_answer(query)
-    await _swap_reply_markup(query, course_ege_keyboard())
+    await _swap_reply_markup(
+        query,
+        course_ege_keyboard(custom_emoji=True),
+        course_ege_keyboard(custom_emoji=False),
+    )
 
 
 async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
