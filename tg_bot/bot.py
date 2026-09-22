@@ -557,6 +557,40 @@ def remember_section(context: ContextTypes.DEFAULT_TYPE, user_id: int, section: 
     context.user_data[f'consult_origin_{user_id}'] = section
 
 
+def remember_schedule_origin(context: ContextTypes.DEFAULT_TYPE, user_id: int, section: str) -> None:
+    """Remember which screen opened the schedule, so its 'Назад' returns there."""
+    context.user_data[f'schedule_origin_{user_id}'] = section
+
+
+def course_ege_keyboard(*, custom_emoji: bool) -> InlineKeyboardMarkup:
+    """Buttons under the ЕГЭ tariff text. Custom emoji sit in front of the label."""
+    if custom_emoji:
+        choose = InlineKeyboardButton(
+            "Выбрать тариф",
+            callback_data=C.CB_CHOOSE_TARIFF,
+            icon_custom_emoji_id=C.EMOJI_BTN_CHOOSE_TARIFF,
+        )
+        schedule = InlineKeyboardButton(
+            "Расписание",
+            callback_data=C.CB_SCHEDULE,
+            icon_custom_emoji_id=C.EMOJI_BTN_SCHEDULE,
+        )
+    else:
+        choose = InlineKeyboardButton(C.BTN_CHOOSE_TARIFF, callback_data=C.CB_CHOOSE_TARIFF)
+        schedule = InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)
+    return InlineKeyboardMarkup(
+        [
+            [choose],
+            [schedule],
+            [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+            [
+                InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_COURSE),
+                InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+            ],
+        ]
+    )
+
+
 async def show_course_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Ask which exam the user is preparing for before signing up for a course."""
     query = update.callback_query
@@ -614,20 +648,19 @@ async def show_course_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     user_id = update.effective_user.id
     remember_section(context, user_id, C.CB_COURSE_EGE)
-    keyboard = [
-        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
-        [
-            InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_COURSE),
-            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
-        ],
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
+    remember_schedule_origin(context, user_id, C.CB_COURSE_EGE)
     try:
-        msg = await query.message.reply_text(T.course_ege_page(), reply_markup=reply_markup)
+        msg = await query.message.reply_text(
+            T.course_ege_page(),
+            reply_markup=course_ege_keyboard(custom_emoji=True),
+        )
     except BadRequest as e:
         # Without Premium Telegram rejects the whole message, custom emoji included.
         logger.warning("ЕГЭ page with custom emoji was rejected, sending fallback: %s", e)
-        msg = await query.message.reply_text(T.course_ege_page(for_max=True), reply_markup=reply_markup)
+        msg = await query.message.reply_text(
+            T.course_ege_page(for_max=True),
+            reply_markup=course_ege_keyboard(custom_emoji=False),
+        )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
@@ -640,7 +673,13 @@ async def show_course_olymp(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_stub(update, context, "Расписание занятий", C.CB_LESSONS)
+    user_id = update.effective_user.id
+    back = context.user_data.get(f'schedule_origin_{user_id}', C.CB_LESSONS)
+    await show_stub(update, context, "Расписание занятий", back)
+
+
+async def show_choose_tariff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Выбор тарифа", C.CB_COURSE_EGE)
 
 
 async def show_teachers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -657,6 +696,7 @@ async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     
     user_id = update.effective_user.id
     remember_section(context, user_id, C.CB_LESSONS)
+    remember_schedule_origin(context, user_id, C.CB_LESSONS)
     
     message_text = (
         "<b>Наши уроки создаются с упором на лучший результат 🚀</b>\n\n"
@@ -1260,6 +1300,7 @@ def main() -> None:
     application.add_handler(CallbackQueryHandler(show_lessons, pattern=f"^{C.CB_LESSONS}$"))
     application.add_handler(CallbackQueryHandler(show_teachers, pattern=f"^{C.CB_TEACHERS}$"))
     application.add_handler(CallbackQueryHandler(show_schedule, pattern=f"^{C.CB_SCHEDULE}$"))
+    application.add_handler(CallbackQueryHandler(show_choose_tariff, pattern=f"^{C.CB_CHOOSE_TARIFF}$"))
     application.add_handler(CallbackQueryHandler(show_about, pattern=f"^{C.CB_ABOUT}$"))
     application.add_handler(CallbackQueryHandler(show_free_consultation, pattern=f"^{C.CB_FREE_LESSON}$"))
     application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern=f"^{C.CB_BOOK_CONSULTATION}$"))

@@ -105,6 +105,25 @@ def _remember_section(user_id: int | None, section: str) -> None:
         _state(user_id)["consult_origin"] = section
 
 
+def _remember_schedule_origin(user_id: int | None, section: str) -> None:
+    """Remember which screen opened the schedule, so its 'Назад' returns there."""
+    if user_id is not None:
+        _state(user_id)["schedule_origin"] = section
+
+
+def _ege_keyboard() -> dict[str, Any]:
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_CHOOSE_TARIFF, C.CB_CHOOSE_TARIFF)
+        .callback(C.BTN_SCHEDULE, C.CB_SCHEDULE)
+        .callback(C.BTN_FREE_LESSON, C.CB_FREE_LESSON)
+        .callback(C.BTN_BACK, C.CB_COURSE)
+        .callback(C.BTN_HOME, C.CB_HOME)
+        .adjust(1, 1, 1, 2)
+        .as_markup()
+    )
+
+
 def _profile_hint(user_id: int) -> str:
     return f"MAX user id: {user_id}"
 
@@ -407,6 +426,7 @@ def build_dispatcher() -> Dispatcher:
     async def show_lessons(bot: Bot, chat_id: int, user_id: int) -> None:
         await _clear_screen(bot, user_id)
         _remember_section(user_id, C.CB_LESSONS)
+        _remember_schedule_origin(user_id, C.CB_LESSONS)
         await _typing(bot, chat_id)
         kb = (
             InlineKeyboardBuilder()
@@ -446,13 +466,14 @@ def build_dispatcher() -> Dispatcher:
     async def show_course_ege(bot: Bot, chat_id: int, user_id: int) -> None:
         await _clear_screen(bot, user_id)
         _remember_section(user_id, C.CB_COURSE_EGE)
+        _remember_schedule_origin(user_id, C.CB_COURSE_EGE)
         await _typing(bot, chat_id)
         await _send_text(
             bot,
             chat_id=chat_id,
             user_id=user_id,
             text=T.course_ege_page(for_max=True),
-            keyboard=_stub_keyboard(C.CB_COURSE),
+            keyboard=_ege_keyboard(),
         )
 
     async def show_materials(bot: Bot, chat_id: int, user_id: int) -> None:
@@ -588,7 +609,16 @@ def build_dispatcher() -> Dispatcher:
         chat_id, user_id = await _ack(event, C.TOAST_SOON)
         if chat_id is None:
             return
-        await show_stub(event.bot, chat_id, user_id or chat_id, "Расписание занятий", C.CB_LESSONS)
+        user_id = user_id or chat_id
+        back = _state(user_id).get("schedule_origin", C.CB_LESSONS)
+        await show_stub(event.bot, chat_id, user_id, "Расписание занятий", back)
+
+    @dp.message_callback(CallbackData(C.CB_CHOOSE_TARIFF))
+    async def on_choose_tariff(event):
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        if chat_id is None:
+            return
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Выбор тарифа", C.CB_COURSE_EGE)
 
     @dp.message_callback(CallbackData(C.CB_COURSE))
     async def on_course(event):

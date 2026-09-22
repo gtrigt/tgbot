@@ -46,6 +46,7 @@ CB_MATERIALS_OGE = "materials_oge"
 CB_MATERIALS_OLYMP = "materials_olymp"
 
 CB_SCHEDULE = "schedule"
+CB_CHOOSE_TARIFF = "choose_tariff"
 
 # Reviews carousel
 CB_REVIEW_PREV = "review_prev"
@@ -56,6 +57,11 @@ CB_REVIEW_COUNTER = "review_counter"
 BTN_COURSE = "Записаться на курс ⚡️"
 BTN_FREE_LESSON = "🫶 Бесплатная консультация 🫶"
 BTN_SCHEDULE = "Расписание 🗓"
+BTN_CHOOSE_TARIFF = "Выбрать тариф ⬅️"
+# Custom emoji shown at the start of these buttons on the ЕГЭ screen.
+# Telegram only attaches a custom emoji before the label.
+EMOJI_BTN_CHOOSE_TARIFF = "5341681006770412781"
+EMOJI_BTN_SCHEDULE = "5413879192267805083"
 BTN_HOME = "Домой 🏠"
 BTN_BACK = "Назад ⏪"
 BTN_EGE = "ЕГЭ"
