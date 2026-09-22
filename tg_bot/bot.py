@@ -559,26 +559,12 @@ def remember_schedule_origin(context: ContextTypes.DEFAULT_TYPE, user_id: int, s
     context.user_data[f'schedule_origin_{user_id}'] = section
 
 
-def course_ege_keyboard(*, custom_emoji: bool) -> InlineKeyboardMarkup:
-    """Buttons under the ЕГЭ tariff text. Custom emoji sit in front of the label."""
-    if custom_emoji:
-        choose = InlineKeyboardButton(
-            "Выбрать тариф",
-            callback_data=C.CB_CHOOSE_TARIFF,
-            icon_custom_emoji_id=C.EMOJI_BTN_CHOOSE_TARIFF,
-        )
-        schedule = InlineKeyboardButton(
-            "Расписание",
-            callback_data=C.CB_SCHEDULE,
-            icon_custom_emoji_id=C.EMOJI_BTN_SCHEDULE,
-        )
-    else:
-        choose = InlineKeyboardButton(C.BTN_CHOOSE_TARIFF, callback_data=C.CB_CHOOSE_TARIFF)
-        schedule = InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)
+def course_ege_keyboard() -> InlineKeyboardMarkup:
+    """Buttons under the ЕГЭ tariff text. Emoji follows the words."""
     return InlineKeyboardMarkup(
         [
-            [choose],
-            [schedule],
+            [InlineKeyboardButton(C.BTN_CHOOSE_TARIFF, callback_data=C.CB_CHOOSE_TARIFF)],
+            [InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)],
             [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
             [
                 InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_COURSE),
@@ -649,14 +635,14 @@ async def show_course_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     try:
         msg = await query.message.reply_text(
             T.course_ege_page(),
-            reply_markup=course_ege_keyboard(custom_emoji=True),
+            reply_markup=course_ege_keyboard(),
         )
     except BadRequest as e:
         # Without Premium Telegram rejects the whole message, custom emoji included.
         logger.warning("ЕГЭ page with custom emoji was rejected, sending fallback: %s", e)
         msg = await query.message.reply_text(
             T.course_ege_page(for_max=True),
-            reply_markup=course_ege_keyboard(custom_emoji=False),
+            reply_markup=course_ege_keyboard(),
         )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
