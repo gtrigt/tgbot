@@ -8,12 +8,13 @@ import logging
 import os
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
-from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputMediaPhoto
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputMediaPhoto, InputMediaVideo
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
-from telegram.constants import ChatMemberStatus, ParseMode
+from telegram.constants import ChatAction, ChatMemberStatus, ParseMode
 from telegram.error import TelegramError, BadRequest, Forbidden
 from config import BOT_TOKEN, ADMIN_ID, CHANNEL_ENGLISH, MANAGER_CONTACT
 from core import constants as C
+from core import reviews as R
 from core import texts as T
 
 # Thread pool executor for file I/O operations
@@ -40,15 +41,23 @@ async def safe_edit_or_reply(query, text: str, reply_markup=None) -> None:
         logger.warning(f"Could not edit message, sending new one: {e}")
         await query.message.reply_text(text, reply_markup=reply_markup)
 
-async def safe_answer(query) -> None:
+async def safe_answer(query, toast: str | None = None) -> None:
     """Answer callback queries safely (ignore 'too old' errors)."""
     try:
-        await query.answer()
+        await query.answer(text=toast)
     except BadRequest as e:
         # Happens if callback is too old; don't crash the handler
         logger.warning(f"Callback answer failed: {e}")
     except Exception as e:
         logger.warning(f"Callback answer error: {e}")
+
+
+async def show_typing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the 'typing...' indicator so long screens feel alive."""
+    try:
+        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+    except Exception as e:
+        logger.warning(f"Could not send typing action: {e}")
 
 async def safe_delete_message(bot, chat_id: int, message_id: int | None) -> None:
     """Delete message if it exists; ignore errors."""
@@ -149,15 +158,16 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
     
     # Create inline keyboard with buttons
     keyboard = [
+        [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
         [InlineKeyboardButton("Отзывы ⭐️", callback_data=C.CB_REVIEWS)],
         [
             InlineKeyboardButton("Наши уроки ✍️", callback_data=C.CB_LESSONS),
             InlineKeyboardButton("Преподаватели 🧑‍🏫", callback_data=C.CB_TEACHERS)
         ],
         [InlineKeyboardButton("Полезные материалы 📝", callback_data=C.CB_MATERIALS)],
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data=C.CB_FREE_LESSON)],
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
         [InlineKeyboardButton("Задать вопрос ✏️", callback_data=C.CB_ASK_QUESTION)],
-        [InlineKeyboardButton("О нас 🛋️", callback_data=C.CB_ABOUT)]
+        [InlineKeyboardButton(C.BTN_ABOUT, callback_data=C.CB_ABOUT)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -167,7 +177,10 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
     
     # Delete current screen if navigating from callback (keep chat clean)
     if from_callback:
+        await delete_all_menus(update, context)
         await clear_current_screen(update, context)
+
+    context.user_data.pop(f'consult_origin_{user_id}', None)
     
     # OPTIMIZED: Check preloaded file_id first, then cached
     cached_file_id = PRELOADED_FILES.get('main_menu') or context.bot_data.get(f"file_id:{MAIN_MENU_IMAGE_PATH}")
@@ -232,52 +245,16 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /start is issued."""
-    user_id = update.effective_user.id
-    
-    # Check if user has already passed subscription check
-    if context.user_data.get(f'verified_{user_id}', False):
-        # User already verified, show main menu
-        await show_main_menu(update, context, from_callback=False)
-        return
-    
-    # User hasn't been verified yet, show subscription check
-    message_text = T.start_unverified()
-    
-    # Create inline keyboard with buttons
-    keyboard = [
-        [InlineKeyboardButton("📚 USCHOOL English", url=f"https://t.me/{CHANNEL_ENGLISH[1:]}")],
-        [InlineKeyboardButton("✅ Я подписан!", callback_data=C.CB_CHECK_SUBSCRIPTION)]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send video with caption and buttons
-    try:
-        if os.path.exists(WELCOME_VIDEO_PATH):
-            # Send file directly without reading into memory (more efficient)
-            with open(WELCOME_VIDEO_PATH, 'rb') as video_file:
-                await update.message.reply_video(
-                    video=video_file,
-                    caption=message_text,
-                    reply_markup=reply_markup
-                )
-        else:
-            # Fallback to text if video not found
-            logger.warning(f"Video file not found: {WELCOME_VIDEO_PATH}")
-            await update.message.reply_text(
-                message_text,
-                reply_markup=reply_markup
-            )
-    except Exception as e:
-        logger.error(f"Error sending video: {e}", exc_info=True)
-        # Fallback to text message if video fails
-        await update.message.reply_text(
-            message_text,
-            reply_markup=reply_markup
-        )
+    await show_typing(update, context)
+    await show_main_menu(update, context, from_callback=False)
 
 
 async def check_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Check if user is subscribed to USCHOOL English channel."""
+    """Check if user is subscribed to USCHOOL English channel.
+
+    Dormant: no button leads here and the handler is not registered in main().
+    Kept so the subscription gate can be switched back on.
+    """
     query = update.callback_query
     await safe_answer(query)
     
@@ -328,31 +305,143 @@ async def check_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await safe_edit_or_reply(query, message_text, reply_markup=reply_markup)
 
 
-async def show_reviews(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Show reviews page with buttons."""
-    query = update.callback_query
-    await safe_answer(query)
+def reviews_keyboard(index: int) -> InlineKeyboardMarkup:
+    """Carousel controls plus the call-to-action buttons under every slide."""
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(C.BTN_REVIEW_PREV, callback_data=C.CB_REVIEW_PREV),
+            InlineKeyboardButton(R.counter_label(index), callback_data=C.CB_REVIEW_COUNTER),
+            InlineKeyboardButton(C.BTN_REVIEW_NEXT, callback_data=C.CB_REVIEW_NEXT),
+        ],
+        [InlineKeyboardButton(C.BTN_ALL_REVIEWS, url=C.REVIEWS_URL)],
+        [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_JOIN)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
+    ])
 
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
-    
-    message_text = (
-        "Здесь ты можешь прочитать отзывы о нашей работе👇\n\n"
-        "И сразу, вдохновившись ими, записаться на бесплатное занятие! ❤️"
-    )
-    
-    # Create inline keyboard with buttons
-    keyboard = [
-        [InlineKeyboardButton("Читать отзывы 📝", url="https://telegra.ph/Samye-chestnye-otzyvy-ot-samyh-luchshih-uchenikov-01-12")],
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data="join")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send reviews message and save to current screen
+
+def cache_slide_file_id(context: ContextTypes.DEFAULT_TYPE, slide: R.ReviewSlide, msg) -> None:
+    """Remember Telegram's file_id so the next slide flip is instant."""
+    if slide.kind == "video" and msg.video:
+        context.bot_data[f"file_id:{slide.path}"] = msg.video.file_id
+    elif slide.kind == "photo" and msg.photo:
+        context.bot_data[f"file_id:{slide.path}"] = msg.photo[-1].file_id
+
+
+async def send_review_slide(update: Update, context: ContextTypes.DEFAULT_TYPE, index: int) -> None:
+    """Send a carousel slide as a new message."""
     user_id = update.effective_user.id
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+    chat_id = update.effective_chat.id
+    bot = context.bot
+
+    index = R.normalize(index)
+    slide = R.get(index)
+    reply_markup = reviews_keyboard(index)
+    cached_file_id = context.bot_data.get(f"file_id:{slide.path}")
+    msg = None
+
+    try:
+        if cached_file_id:
+            if slide.kind == "video":
+                msg = await bot.send_video(
+                    chat_id=chat_id, video=cached_file_id,
+                    caption=slide.caption, reply_markup=reply_markup,
+                )
+            else:
+                msg = await bot.send_photo(
+                    chat_id=chat_id, photo=cached_file_id,
+                    caption=slide.caption, reply_markup=reply_markup,
+                )
+        elif os.path.exists(slide.path):
+            with open(slide.path, "rb") as media_file:
+                if slide.kind == "video":
+                    msg = await bot.send_video(
+                        chat_id=chat_id, video=media_file,
+                        caption=slide.caption, reply_markup=reply_markup,
+                    )
+                else:
+                    msg = await bot.send_photo(
+                        chat_id=chat_id, photo=media_file,
+                        caption=slide.caption, reply_markup=reply_markup,
+                    )
+            cache_slide_file_id(context, slide, msg)
+        else:
+            logger.warning(f"Review media not found: {slide.path}")
+            msg = await bot.send_message(chat_id=chat_id, text=slide.caption, reply_markup=reply_markup)
+    except Exception as e:
+        logger.error(f"Error sending review slide {index}: {e}", exc_info=True)
+        msg = await bot.send_message(chat_id=chat_id, text=slide.caption, reply_markup=reply_markup)
+
+    if msg:
+        context.user_data[f'reviews_menu_{user_id}'] = msg.message_id
+        context.user_data[f'review_index_{user_id}'] = index
+
+
+async def show_reviews(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Open the reviews carousel on the first slide."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_REVIEWS)
+
+    await delete_all_menus(update, context)
+    await clear_current_screen(update, context)
+
+    remember_section(context, update.effective_user.id, C.CB_REVIEWS)
+    await send_review_slide(update, context, 0)
+
+
+async def flip_review(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Swap the media in place so the carousel does not spam the chat."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_REVIEWS)
+
+    user_id = update.effective_user.id
+    step = 1 if query.data == C.CB_REVIEW_NEXT else -1
+    index = R.normalize(context.user_data.get(f'review_index_{user_id}', 0) + step)
+    slide = R.get(index)
+    reply_markup = reviews_keyboard(index)
+
+    cached_file_id = context.bot_data.get(f"file_id:{slide.path}")
+    media_source = cached_file_id
+    media_file = None
+    if media_source is None:
+        if not os.path.exists(slide.path):
+            logger.warning(f"Review media not found: {slide.path}")
+            await send_review_slide(update, context, index)
+            return
+        media_file = open(slide.path, "rb")
+        media_source = media_file
+
+    try:
+        media = (
+            InputMediaVideo(media=media_source, caption=slide.caption)
+            if slide.kind == "video"
+            else InputMediaPhoto(media=media_source, caption=slide.caption)
+        )
+        msg = await query.edit_message_media(media=media, reply_markup=reply_markup)
+        if not cached_file_id and hasattr(msg, "message_id"):
+            cache_slide_file_id(context, slide, msg)
+        context.user_data[f'review_index_{user_id}'] = index
+    except Exception as e:
+        logger.warning(f"Could not edit review media, resending: {e}")
+        await safe_delete_message(context.bot, update.effective_chat.id, query.message.message_id)
+        await send_review_slide(update, context, index)
+    finally:
+        if media_file:
+            media_file.close()
+
+
+async def handle_review_counter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The counter in the middle of the row is a label, not a real button."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    index = context.user_data.get(f'review_index_{user_id}', 0)
+    await safe_answer(query, f"Отзыв {R.counter_label(index)} ⭐️")
+
+
+async def reset_screens(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Wipe whatever is on screen: plain screens, photo menus and carousel slides."""
+    await delete_all_menus(update, context)
+    await clear_current_screen(update, context)
 
 
 async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -360,7 +449,7 @@ async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     query = update.callback_query
     await safe_answer(query)
 
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
 
     user_id = update.effective_user.id
 
@@ -371,8 +460,8 @@ async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     )
 
     keyboard = [
-        [InlineKeyboardButton("Задать свой вопрос!", callback_data="ask_question_write")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")],
+        [InlineKeyboardButton("Задать свой вопрос!", callback_data=C.CB_ASK_QUESTION_WRITE)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
@@ -394,7 +483,7 @@ async def start_ask_question_write(update: Update, context: ContextTypes.DEFAULT
         "Напишите ваш вопрос одним сообщением в этот чат.\n\n"
         "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
     )
-    keyboard = [[InlineKeyboardButton("Домой 🏠", callback_data="home")]]
+    keyboard = [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
     msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
@@ -444,7 +533,7 @@ async def handle_user_question_message(update: Update, context: ContextTypes.DEF
         update,
         context,
         "Спасибо! Мы получили ваш вопрос и свяжемся с вами в течение получаса ✏️",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Домой 🏠", callback_data="home")]]),
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]),
     )
 
 
@@ -463,15 +552,88 @@ async def handle_join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await show_free_consultation(update, context)
 
 
+def remember_section(context: ContextTypes.DEFAULT_TYPE, user_id: int, section: str) -> None:
+    """Remember the screen the user came from so 'Назад' can walk back to it."""
+    context.user_data[f'consult_origin_{user_id}'] = section
+
+
+async def show_course_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Ask which exam the user is preparing for before signing up for a course."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_COURSE)
+
+    await reset_screens(update, context)
+
+    user_id = update.effective_user.id
+    keyboard = [
+        [
+            InlineKeyboardButton(C.BTN_EGE, callback_data=C.CB_COURSE_EGE),
+            InlineKeyboardButton(C.BTN_OGE, callback_data=C.CB_COURSE_OGE),
+            InlineKeyboardButton(C.BTN_OLYMP, callback_data=C.CB_COURSE_OLYMP),
+        ],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
+    ]
+
+    msg = await query.message.reply_text(T.course_menu(), reply_markup=InlineKeyboardMarkup(keyboard))
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_stub(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    section: str,
+    back_callback: str,
+) -> None:
+    """Placeholder screen for sections whose content is not written yet."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_SOON)
+
+    await reset_screens(update, context)
+    await show_typing(update, context)
+
+    user_id = update.effective_user.id
+    keyboard = [
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [
+            InlineKeyboardButton(C.BTN_BACK, callback_data=back_callback),
+            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+        ],
+    ]
+
+    msg = await query.message.reply_text(T.coming_soon(section), reply_markup=InlineKeyboardMarkup(keyboard))
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_course_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Подготовка к ЕГЭ", C.CB_COURSE)
+
+
+async def show_course_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Подготовка к ОГЭ", C.CB_COURSE)
+
+
+async def show_course_olymp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Подготовка к олимпиадам", C.CB_COURSE)
+
+
+async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Расписание занятий", C.CB_LESSONS)
+
+
+async def show_teachers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Наши преподаватели", C.CB_HOME)
+
+
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show lessons/classes information."""
     query = update.callback_query
     await safe_answer(query)
     
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
+    await show_typing(update, context)
     
     user_id = update.effective_user.id
+    remember_section(context, user_id, C.CB_LESSONS)
     
     message_text = (
         "<b>Наши уроки создаются с упором на лучший результат 🚀</b>\n\n"
@@ -487,8 +649,10 @@ async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     
     # Create keyboard with buttons
     keyboard = [
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data="free_lesson")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
+        [InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)],
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -503,10 +667,11 @@ async def show_free_consultation(update: Update, context: ContextTypes.DEFAULT_T
     query = update.callback_query
     await safe_answer(query)
     
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
+    await show_typing(update, context)
     
     user_id = update.effective_user.id
+    back_callback = context.user_data.get(f'consult_origin_{user_id}', C.CB_HOME)
     
     message_text = (
         "<b>Сколько стоят занятия? Как записаться? В какое время и как часто проходят уроки?</b>\n\n"
@@ -522,8 +687,9 @@ async def show_free_consultation(update: Update, context: ContextTypes.DEFAULT_T
     
     # Create keyboard with time selection buttons (placeholder for now)
     keyboard = [
-        [InlineKeyboardButton("Выбрать время ✏️", callback_data="book_consultation")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton("Выбрать время ✏️", callback_data=C.CB_BOOK_CONSULTATION)],
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=back_callback)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -538,10 +704,11 @@ async def show_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     query = update.callback_query
     await safe_answer(query)
     
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
+    await show_typing(update, context)
     
     user_id = update.effective_user.id
+    remember_section(context, user_id, C.CB_ABOUT)
     
     message_text = (
         "<b>НЕ ОЧЕРЕДНАЯ ОНЛАЙН-ШКОЛА</b> ❌\n\n"
@@ -560,8 +727,8 @@ async def show_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     
     # Create keyboard with buttons
     keyboard = [
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data="free_lesson")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -572,12 +739,45 @@ async def show_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Ask for the exam profile before showing the actual materials."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_MATERIALS)
+
+    await reset_screens(update, context)
+
+    user_id = update.effective_user.id
+    keyboard = [
+        [
+            InlineKeyboardButton(C.BTN_EGE, callback_data=C.CB_MATERIALS_EGE),
+            InlineKeyboardButton(C.BTN_OGE, callback_data=C.CB_MATERIALS_OGE),
+            InlineKeyboardButton(C.BTN_OLYMP, callback_data=C.CB_MATERIALS_OLYMP),
+        ],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
+    ]
+
+    msg = await query.message.reply_text(
+        T.materials_profile_menu(),
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_materials_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Материалы для ОГЭ", C.CB_MATERIALS)
+
+
+async def show_materials_olymp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Материалы для олимпиад", C.CB_MATERIALS)
+
+
+async def show_materials_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show materials page with photo (optimized). Clean up previous materials first."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete ALL previous menus/materials
     await delete_all_menus(update, context)
+    await clear_current_screen(update, context)
     
     message_text = (
         "У нас для тебя есть множество авторских материалов, которые мы создавали с душой ❤️\n\n"
@@ -586,11 +786,14 @@ async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     
     # Create inline keyboard with buttons
     keyboard = [
-        [InlineKeyboardButton("Сборник разговорных фраз 🗣️", callback_data="phrases")],
-        [InlineKeyboardButton("ТОП-25 Вузов РФ 🏫", callback_data="top25")],
-        [InlineKeyboardButton("Writing books📚", callback_data="writing")],
-        [InlineKeyboardButton("Magazines 📰", callback_data="magazines")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton("Сборник разговорных фраз 🗣️", callback_data=C.CB_PHRASES)],
+        [InlineKeyboardButton("ТОП-25 Вузов РФ 🏫", callback_data=C.CB_TOP25)],
+        [InlineKeyboardButton("Writing books📚", callback_data=C.CB_WRITING)],
+        [InlineKeyboardButton("Magazines 📰", callback_data=C.CB_MAGAZINES)],
+        [
+            InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS),
+            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+        ]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -751,7 +954,7 @@ async def delete_all_menus(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def handle_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send phrases collection: cover image and Yandex.Disk link (FAST!)."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -764,7 +967,7 @@ async def handle_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # Create keyboard with download and back buttons
     keyboard = [
         [InlineKeyboardButton("Скачать 📥", url="https://disk.yandex.ru/d/WDh3HMzOMipruQ")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
@@ -807,7 +1010,7 @@ async def handle_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send TOP-25 universities: cover image and PDF file."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -819,7 +1022,7 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     pdf_path = os.path.join("materials", "ТОП 25 университетов России by USCHOOL.pdf")
 
     # Create keyboard with "Back" button
-    back_keyboard = [[InlineKeyboardButton("Назад ⏪", callback_data="materials")]]
+    back_keyboard = [[InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]]
     back_reply_markup = InlineKeyboardMarkup(back_keyboard)
 
     # Send photo first (cached file_id for speed)
@@ -856,7 +1059,7 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     # Update keyboard to include download link
     keyboard = [
         [InlineKeyboardButton("Скачать 📥", url="https://disk.yandex.ru/d/a4R1HUh5FFatsA")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -871,7 +1074,7 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def handle_writing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send Writing books message with Yandex Disk link."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -887,7 +1090,7 @@ async def handle_writing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # Create keyboard with "Забрать" button (link to Yandex Disk) and "Back" button
     keyboard = [
         [InlineKeyboardButton("Забрать 📥", url="https://disk.yandex.ru/d/vCxji0GO3gLfPQ")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -904,7 +1107,7 @@ async def handle_writing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def handle_magazines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send Magazines message with Yandex Disk link."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -920,7 +1123,7 @@ async def handle_magazines(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     # Create keyboard with "Забрать" button (link to Yandex Disk) and "Back" button
     keyboard = [
         [InlineKeyboardButton("Забрать 📥", url="https://disk.yandex.ru/d/wpBxAvwL2gEqvA")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -949,7 +1152,7 @@ async def handle_book_consultation(update: Update, context: ContextTypes.DEFAULT
     thank_you_message = T.booking_thanks(MANAGER_CONTACT)
     
     keyboard = [
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -1026,21 +1229,31 @@ def main() -> None:
     # Register handlers
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CallbackQueryHandler(check_subscription, pattern="^check_subscription$"))
-    application.add_handler(CallbackQueryHandler(show_reviews, pattern="^reviews$"))
-    application.add_handler(CallbackQueryHandler(show_ask_question, pattern="^ask_question$"))
-    application.add_handler(CallbackQueryHandler(start_ask_question_write, pattern="^ask_question_write$"))
-    application.add_handler(CallbackQueryHandler(show_lessons, pattern="^lessons$"))
-    application.add_handler(CallbackQueryHandler(show_about, pattern="^about$"))
-    application.add_handler(CallbackQueryHandler(show_free_consultation, pattern="^free_lesson$"))
-    application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern="^book_consultation$"))
-    application.add_handler(CallbackQueryHandler(handle_home, pattern="^home$"))
-    application.add_handler(CallbackQueryHandler(handle_join, pattern="^join$"))
-    application.add_handler(CallbackQueryHandler(show_materials, pattern="^materials$"))
-    application.add_handler(CallbackQueryHandler(handle_phrases, pattern="^phrases$"))
-    application.add_handler(CallbackQueryHandler(handle_top25, pattern="^top25$"))
-    application.add_handler(CallbackQueryHandler(handle_writing, pattern="^writing$"))
-    application.add_handler(CallbackQueryHandler(handle_magazines, pattern="^magazines$"))
+    application.add_handler(CallbackQueryHandler(show_reviews, pattern=f"^{C.CB_REVIEWS}$"))
+    application.add_handler(CallbackQueryHandler(flip_review, pattern=f"^({C.CB_REVIEW_PREV}|{C.CB_REVIEW_NEXT})$"))
+    application.add_handler(CallbackQueryHandler(handle_review_counter, pattern=f"^{C.CB_REVIEW_COUNTER}$"))
+    application.add_handler(CallbackQueryHandler(show_ask_question, pattern=f"^{C.CB_ASK_QUESTION}$"))
+    application.add_handler(CallbackQueryHandler(start_ask_question_write, pattern=f"^{C.CB_ASK_QUESTION_WRITE}$"))
+    application.add_handler(CallbackQueryHandler(show_lessons, pattern=f"^{C.CB_LESSONS}$"))
+    application.add_handler(CallbackQueryHandler(show_teachers, pattern=f"^{C.CB_TEACHERS}$"))
+    application.add_handler(CallbackQueryHandler(show_schedule, pattern=f"^{C.CB_SCHEDULE}$"))
+    application.add_handler(CallbackQueryHandler(show_about, pattern=f"^{C.CB_ABOUT}$"))
+    application.add_handler(CallbackQueryHandler(show_free_consultation, pattern=f"^{C.CB_FREE_LESSON}$"))
+    application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern=f"^{C.CB_BOOK_CONSULTATION}$"))
+    application.add_handler(CallbackQueryHandler(handle_home, pattern=f"^{C.CB_HOME}$"))
+    application.add_handler(CallbackQueryHandler(handle_join, pattern=f"^{C.CB_JOIN}$"))
+    application.add_handler(CallbackQueryHandler(show_course_menu, pattern=f"^{C.CB_COURSE}$"))
+    application.add_handler(CallbackQueryHandler(show_course_ege, pattern=f"^{C.CB_COURSE_EGE}$"))
+    application.add_handler(CallbackQueryHandler(show_course_oge, pattern=f"^{C.CB_COURSE_OGE}$"))
+    application.add_handler(CallbackQueryHandler(show_course_olymp, pattern=f"^{C.CB_COURSE_OLYMP}$"))
+    application.add_handler(CallbackQueryHandler(show_materials, pattern=f"^{C.CB_MATERIALS}$"))
+    application.add_handler(CallbackQueryHandler(show_materials_ege, pattern=f"^{C.CB_MATERIALS_EGE}$"))
+    application.add_handler(CallbackQueryHandler(show_materials_oge, pattern=f"^{C.CB_MATERIALS_OGE}$"))
+    application.add_handler(CallbackQueryHandler(show_materials_olymp, pattern=f"^{C.CB_MATERIALS_OLYMP}$"))
+    application.add_handler(CallbackQueryHandler(handle_phrases, pattern=f"^{C.CB_PHRASES}$"))
+    application.add_handler(CallbackQueryHandler(handle_top25, pattern=f"^{C.CB_TOP25}$"))
+    application.add_handler(CallbackQueryHandler(handle_writing, pattern=f"^{C.CB_WRITING}$"))
+    application.add_handler(CallbackQueryHandler(handle_magazines, pattern=f"^{C.CB_MAGAZINES}$"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_user_question_message))
 
     # Run the bot until the user presses Ctrl-C

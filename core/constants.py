@@ -33,3 +33,41 @@ CB_PHRASES = "phrases"
 CB_TOP25 = "top25"
 CB_WRITING = "writing"
 CB_MAGAZINES = "magazines"
+
+# Course signup
+CB_COURSE = "course"
+CB_COURSE_EGE = "course_ege"
+CB_COURSE_OGE = "course_oge"
+CB_COURSE_OLYMP = "course_olymp"
+
+# Materials split by exam profile
+CB_MATERIALS_EGE = "materials_ege"
+CB_MATERIALS_OGE = "materials_oge"
+CB_MATERIALS_OLYMP = "materials_olymp"
+
+CB_SCHEDULE = "schedule"
+
+# Reviews carousel
+CB_REVIEW_PREV = "review_prev"
+CB_REVIEW_NEXT = "review_next"
+CB_REVIEW_COUNTER = "review_counter"
+
+# Button labels shared by both bots
+BTN_COURSE = "Записаться на курс ⚡️"
+BTN_FREE_LESSON = "🫶 Бесплатная консультация 🫶"
+BTN_SCHEDULE = "Расписание 🗓"
+BTN_HOME = "Домой 🏠"
+BTN_BACK = "Назад ⏪"
+BTN_EGE = "ЕГЭ"
+BTN_OGE = "ОГЭ"
+BTN_OLYMP = "Олимпиады"
+BTN_ALL_REVIEWS = "Читать все отзывы 📖"
+BTN_REVIEW_PREV = "◀️"
+BTN_REVIEW_NEXT = "▶️"
+BTN_ABOUT = "О нашей школе и формате занятий 🛋️"
+
+# Toast notifications shown when a button is tapped
+TOAST_COURSE = "Подбираем программу ⚡️"
+TOAST_MATERIALS = "Загружаем материалы ⚡️"
+TOAST_REVIEWS = "Листаем отзывы ⭐️"
+TOAST_SOON = "Раздел скоро откроется 🚧"

@@ -11,7 +11,7 @@ import os
 from typing import Any
 
 from maxapi import Bot, CallbackData, Command, Dispatcher, InlineKeyboardBuilder, Text
-from maxapi.types import TextFormat, UpdateType
+from maxapi.types import SenderAction, TextFormat, UpdateType
 
 from config import (
     MAX_ADMIN_ID,
@@ -28,6 +28,7 @@ from config import (
     require_max_config,
 )
 from core import constants as C
+from core import reviews as R
 from core import texts as T
 from max.subscription import is_user_subscribed
 
@@ -40,9 +41,68 @@ logger = logging.getLogger(__name__)
 HTML = TextFormat.HTML
 user_data: dict[int, dict[str, Any]] = {}
 
+# MAX re-uploads a file on every send unless we keep its attachment token around
+_attachment_cache: dict[str, dict[str, Any]] = {}
+
 
 def _state(user_id: int) -> dict[str, Any]:
     return user_data.setdefault(user_id, {})
+
+
+async def _upload(bot: Bot, path: str, kind: str) -> dict[str, Any] | None:
+    """Upload media once and reuse the returned attachment token afterwards."""
+    if not os.path.exists(path):
+        logger.warning("Media not found: %s", path)
+        return None
+    cached = _attachment_cache.get(path)
+    if cached is not None:
+        return cached
+    try:
+        attachment = await (bot.upload_video(path=path) if kind == "video" else bot.upload_image(path=path))
+    except Exception:
+        logger.exception("Failed to upload %s", path)
+        return None
+    _attachment_cache[path] = attachment
+    return attachment
+
+
+async def _typing(bot: Bot, chat_id: int | None) -> None:
+    """Show the 'typing...' indicator before a long screen."""
+    if chat_id is None:
+        return
+    try:
+        await bot.send_chat_action(chat_id, SenderAction.TYPING_ON)
+    except Exception:
+        logger.warning("Could not send typing action", exc_info=True)
+
+
+async def _clear_screen(bot: Bot, user_id: int | None) -> None:
+    """MAX has no 'edit in place' navigation, so drop the previous screen."""
+    if user_id is None:
+        return
+    message_id = _state(user_id).pop("screen_message_id", None)
+    if not message_id:
+        return
+    try:
+        await bot.delete_message(message_id)
+    except Exception:
+        logger.warning("Could not delete MAX message %s", message_id, exc_info=True)
+
+
+def _remember_screen(user_id: int | None, response) -> None:
+    """Track the message that currently represents the user's screen."""
+    if user_id is None or response is None:
+        return
+    message = getattr(response, "message", None)
+    message_id = getattr(getattr(message, "body", None), "mid", None) or getattr(message, "message_id", None)
+    if message_id:
+        _state(user_id)["screen_message_id"] = message_id
+
+
+def _remember_section(user_id: int | None, section: str) -> None:
+    """Remember the screen the user came from so 'Назад' can walk back to it."""
+    if user_id is not None:
+        _state(user_id)["consult_origin"] = section
 
 
 def _profile_hint(user_id: int) -> str:
@@ -104,6 +164,7 @@ def _channel_button_text() -> str:
 
 
 def _subscription_keyboard() -> dict[str, Any]:
+    """Dormant: the subscription gate is off, kept so it can be switched back on."""
     builder = InlineKeyboardBuilder()
     if MAX_CHANNEL_LINK:
         builder.link(_channel_button_text(), MAX_CHANNEL_LINK)
@@ -115,20 +176,60 @@ def _subscription_keyboard() -> dict[str, Any]:
 def _main_menu_keyboard() -> dict[str, Any]:
     builder = (
         InlineKeyboardBuilder()
+        .callback(C.BTN_COURSE, C.CB_COURSE)
         .callback("Отзывы ⭐️", C.CB_REVIEWS)
         .callback("Наши уроки ✍️", C.CB_LESSONS)
         .callback("Преподаватели 🧑‍🏫", C.CB_TEACHERS)
         .callback("Полезные материалы 📝", C.CB_MATERIALS)
-        .callback("🫶 Бесплатная консультация 🫶", C.CB_FREE_LESSON)
+        .callback(C.BTN_FREE_LESSON, C.CB_FREE_LESSON)
         .callback("Задать вопрос ✏️", C.CB_ASK_QUESTION)
-        .callback("О нас 🛋️", C.CB_ABOUT)
-        .adjust(1, 2, 1, 1, 1, 1)
+        .callback(C.BTN_ABOUT, C.CB_ABOUT)
+        .adjust(1, 1, 2, 1, 1, 1, 1)
     )
     return builder.as_markup()
 
 
 def _home_keyboard() -> dict[str, Any]:
-    return InlineKeyboardBuilder().callback("Домой 🏠", C.CB_HOME).as_markup()
+    return InlineKeyboardBuilder().callback(C.BTN_HOME, C.CB_HOME).as_markup()
+
+
+def _profile_keyboard(ege: str, oge: str, olymp: str) -> dict[str, Any]:
+    """Three exam profiles in a row plus a way home."""
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_EGE, ege)
+        .callback(C.BTN_OGE, oge)
+        .callback(C.BTN_OLYMP, olymp)
+        .callback(C.BTN_HOME, C.CB_HOME)
+        .adjust(3, 1)
+        .as_markup()
+    )
+
+
+def _stub_keyboard(back_callback: str) -> dict[str, Any]:
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_FREE_LESSON, C.CB_FREE_LESSON)
+        .callback(C.BTN_BACK, back_callback)
+        .callback(C.BTN_HOME, C.CB_HOME)
+        .adjust(1, 2)
+        .as_markup()
+    )
+
+
+def _reviews_keyboard(index: int) -> dict[str, Any]:
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_REVIEW_PREV, C.CB_REVIEW_PREV)
+        .callback(R.counter_label(index), C.CB_REVIEW_COUNTER)
+        .callback(C.BTN_REVIEW_NEXT, C.CB_REVIEW_NEXT)
+        .link(C.BTN_ALL_REVIEWS, C.REVIEWS_URL)
+        .callback(C.BTN_COURSE, C.CB_COURSE)
+        .callback(C.BTN_FREE_LESSON, C.CB_JOIN)
+        .callback(C.BTN_HOME, C.CB_HOME)
+        .adjust(3, 1, 1, 1, 1)
+        .as_markup()
+    )
 
 
 async def _send_text(
@@ -138,14 +239,43 @@ async def _send_text(
     user_id: int | None = None,
     text: str,
     keyboard: dict[str, Any] | None = None,
-) -> None:
-    await bot.send_message(
+    track: bool = True,
+):
+    response = await bot.send_message(
         chat_id=chat_id,
         user_id=None if chat_id is not None else user_id,
         text=text,
         keyboard=keyboard,
         format=HTML,
     )
+    if track:
+        _remember_screen(user_id if user_id is not None else chat_id, response)
+    return response
+
+
+async def _send_media(
+    bot: Bot,
+    *,
+    chat_id: int | None = None,
+    user_id: int | None = None,
+    path: str,
+    kind: str,
+    caption: str,
+    keyboard: dict[str, Any] | None = None,
+    track: bool = True,
+):
+    attachment = await _upload(bot, path, kind)
+    response = await bot.send_message(
+        chat_id=chat_id,
+        user_id=None if chat_id is not None else user_id,
+        text=caption,
+        attachments=[attachment] if attachment else None,
+        keyboard=keyboard,
+        format=HTML,
+    )
+    if track:
+        _remember_screen(user_id if user_id is not None else chat_id, response)
+    return response
 
 
 async def _send_photo(
@@ -156,17 +286,17 @@ async def _send_photo(
     photo_path: str,
     caption: str,
     keyboard: dict[str, Any] | None = None,
-) -> None:
-    attachments = None
-    if os.path.exists(photo_path):
-        attachments = [await bot.upload_image(path=photo_path)]
-    await bot.send_message(
+    track: bool = True,
+):
+    return await _send_media(
+        bot,
         chat_id=chat_id,
-        user_id=None if chat_id is not None else user_id,
-        text=caption,
-        attachments=attachments,
+        user_id=user_id,
+        path=photo_path,
+        kind="image",
+        caption=caption,
         keyboard=keyboard,
-        format=HTML,
+        track=track,
     )
 
 
@@ -178,24 +308,28 @@ async def _send_video(
     video_path: str,
     caption: str,
     keyboard: dict[str, Any] | None = None,
-) -> None:
-    attachments = None
-    if os.path.exists(video_path):
-        attachments = [await bot.upload_video(path=video_path)]
-    await bot.send_message(
+    track: bool = True,
+):
+    return await _send_media(
+        bot,
         chat_id=chat_id,
-        user_id=None if chat_id is not None else user_id,
-        text=caption,
-        attachments=attachments,
+        user_id=user_id,
+        path=video_path,
+        kind="video",
+        caption=caption,
         keyboard=keyboard,
-        format=HTML,
+        track=track,
     )
 
 
 async def show_main_menu(bot: Bot, *, chat_id: int, user_id: int) -> None:
+    await _clear_screen(bot, user_id)
+    _state(user_id).pop("consult_origin", None)
+    await _typing(bot, chat_id)
     await _send_photo(
         bot,
         chat_id=chat_id,
+        user_id=user_id,
         photo_path=C.MAIN_MENU_IMAGE_PATH,
         caption=T.main_menu(_first_name_from_id(user_id)),
         keyboard=_main_menu_keyboard(),
@@ -213,27 +347,10 @@ async def show_start_screen(
     user_id: int,
     first_name: str | None = None,
 ) -> None:
+    """Every user lands straight on the main menu — no subscription gate."""
     if first_name:
         _state(user_id)["first_name"] = first_name
-    if _state(user_id).get("verified"):
-        await show_main_menu(bot, chat_id=chat_id, user_id=user_id)
-        return
-
-    caption = T.start_unverified()
-    keyboard = _subscription_keyboard()
-    if os.path.exists(C.WELCOME_VIDEO_PATH):
-        try:
-            await _send_video(
-                bot,
-                chat_id=chat_id,
-                video_path=C.WELCOME_VIDEO_PATH,
-                caption=caption,
-                keyboard=keyboard,
-            )
-            return
-        except Exception:
-            logger.exception("Welcome video failed, falling back to text")
-    await _send_text(bot, chat_id=chat_id, text=caption, keyboard=keyboard)
+    await show_main_menu(bot, chat_id=chat_id, user_id=user_id)
 
 
 async def setup_webhook(bot: Bot) -> None:
@@ -259,15 +376,15 @@ async def handle_bot_started(bot: Bot, update) -> None:
     )
 
 
-async def _ack(event) -> tuple[int | None, int | None]:
-    """Confirm the tap and return the chat to answer in."""
+async def _ack(event, toast: str | None = None) -> tuple[int | None, int | None]:
+    """Confirm the tap (optionally with a toast) and return the chat to answer in."""
     chat_id, user_id, first_name = _from_event(event)
     if user_id is not None and first_name:
         _state(user_id)["first_name"] = first_name
     payload = getattr(getattr(event.update, "callback", None), "payload", None)
     logger.info("callback payload=%s chat_id=%s user_id=%s", payload, chat_id, user_id)
     try:
-        await event.answer()
+        await event.answer(notification=toast)
     except Exception:
         logger.warning("Could not acknowledge callback %s", payload, exc_info=True)
     return chat_id, user_id
@@ -276,44 +393,103 @@ async def _ack(event) -> tuple[int | None, int | None]:
 def build_dispatcher() -> Dispatcher:
     dp = Dispatcher()
 
-    async def show_lessons(bot: Bot, chat_id: int) -> None:
+    async def show_stub(bot: Bot, chat_id: int, user_id: int, section: str, back_callback: str) -> None:
+        await _clear_screen(bot, user_id)
+        await _typing(bot, chat_id)
+        await _send_text(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.coming_soon(section),
+            keyboard=_stub_keyboard(back_callback),
+        )
+
+    async def show_lessons(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
+        _remember_section(user_id, C.CB_LESSONS)
+        await _typing(bot, chat_id)
         kb = (
             InlineKeyboardBuilder()
-            .callback("🫶 Бесплатная консультация 🫶", C.CB_FREE_LESSON)
-            .callback("Домой 🏠", C.CB_HOME)
-            .adjust(1, 1)
+            .callback(C.BTN_COURSE, C.CB_COURSE)
+            .callback(C.BTN_SCHEDULE, C.CB_SCHEDULE)
+            .callback(C.BTN_FREE_LESSON, C.CB_FREE_LESSON)
+            .callback(C.BTN_HOME, C.CB_HOME)
+            .adjust(1, 1, 1, 1)
             .as_markup()
         )
-        await _send_text(bot, chat_id=chat_id, text=T.lessons_page(), keyboard=kb)
+        await _send_text(bot, chat_id=chat_id, user_id=user_id, text=T.lessons_page(), keyboard=kb)
 
-    async def show_free_lesson(bot: Bot, chat_id: int) -> None:
+    async def show_free_lesson(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
+        await _typing(bot, chat_id)
+        back_callback = _state(user_id).get("consult_origin", C.CB_HOME)
         kb = (
             InlineKeyboardBuilder()
             .callback("Выбрать время ✏️", C.CB_BOOK_CONSULTATION)
-            .callback("Домой 🏠", C.CB_HOME)
-            .adjust(1, 1)
+            .callback(C.BTN_BACK, back_callback)
+            .callback(C.BTN_HOME, C.CB_HOME)
+            .adjust(1, 1, 1)
             .as_markup()
         )
-        await _send_text(bot, chat_id=chat_id, text=T.free_consultation_page(), keyboard=kb)
+        await _send_text(bot, chat_id=chat_id, user_id=user_id, text=T.free_consultation_page(), keyboard=kb)
 
-    async def show_materials(bot: Bot, chat_id: int) -> None:
+    async def show_course_menu(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
+        await _send_text(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.course_menu(),
+            keyboard=_profile_keyboard(C.CB_COURSE_EGE, C.CB_COURSE_OGE, C.CB_COURSE_OLYMP),
+        )
+
+    async def show_materials(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
+        await _send_text(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.materials_profile_menu(),
+            keyboard=_profile_keyboard(C.CB_MATERIALS_EGE, C.CB_MATERIALS_OGE, C.CB_MATERIALS_OLYMP),
+        )
+
+    async def show_materials_ege(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
         kb = (
             InlineKeyboardBuilder()
             .callback("Сборник разговорных фраз 🗣️", C.CB_PHRASES)
             .callback("ТОП-25 Вузов РФ 🏫", C.CB_TOP25)
             .callback("Writing books📚", C.CB_WRITING)
             .callback("Magazines 📰", C.CB_MAGAZINES)
-            .callback("Домой 🏠", C.CB_HOME)
-            .adjust(1, 1, 1, 1, 1)
+            .callback(C.BTN_BACK, C.CB_MATERIALS)
+            .callback(C.BTN_HOME, C.CB_HOME)
+            .adjust(1, 1, 1, 1, 2)
             .as_markup()
         )
         await _send_photo(
             bot,
             chat_id=chat_id,
+            user_id=user_id,
             photo_path=C.MATERIALS_MENU_IMAGE_PATH,
             caption=T.materials_menu(),
             keyboard=kb,
         )
+
+    async def show_review_slide(bot: Bot, chat_id: int, user_id: int, index: int) -> None:
+        """MAX cannot swap an attachment in place reliably, so replace the message."""
+        await _clear_screen(bot, user_id)
+        index = R.normalize(index)
+        slide = R.get(index)
+        await _send_media(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            path=slide.path,
+            kind="video" if slide.kind == "video" else "image",
+            caption=slide.caption,
+            keyboard=_reviews_keyboard(index),
+        )
+        _state(user_id)["review_index"] = index
 
     @dp.message_created(Command("start"))
     @dp.message_created(Text("Начать"))
@@ -333,27 +509,7 @@ def build_dispatcher() -> Dispatcher:
         chat_id, _, _ = _from_event(event)
         if chat_id is None:
             return
-        await _send_text(event.bot, chat_id=chat_id, text=T.help_text())
-
-    @dp.message_callback(CallbackData(C.CB_CHECK_SUBSCRIPTION))
-    async def on_check_subscription(event):
-        bot = event.bot
-        chat_id, user_id = await _ack(event)
-        if chat_id is None or user_id is None or MAX_CHANNEL_ID is None:
-            logger.error("Cannot check subscription: chat=%s user=%s channel=%s", chat_id, user_id, MAX_CHANNEL_ID)
-            return
-
-        subscribed, error = await is_user_subscribed(bot, MAX_CHANNEL_ID, user_id)
-        logger.info("Subscription check user=%s subscribed=%s error=%s", user_id, subscribed, bool(error))
-
-        if error:
-            await _send_text(bot, chat_id=chat_id, text=error, keyboard=_subscription_keyboard())
-            return
-        if subscribed:
-            _state(user_id)["verified"] = True
-            await show_main_menu(bot, chat_id=chat_id, user_id=user_id)
-        else:
-            await _send_text(bot, chat_id=chat_id, text=T.subscription_failed(), keyboard=_subscription_keyboard())
+        await _send_text(event.bot, chat_id=chat_id, text=T.help_text(), track=False)
 
     @dp.message_callback(CallbackData(C.CB_HOME))
     async def on_home(event):
@@ -364,82 +520,148 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.message_callback(CallbackData(C.CB_REVIEWS))
     async def on_reviews(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event, C.TOAST_REVIEWS)
         if chat_id is None:
             return
-        kb = (
-            InlineKeyboardBuilder()
-            .link("Читать отзывы 📝", C.REVIEWS_URL)
-            .callback("🫶 Бесплатная консультация 🫶", C.CB_JOIN)
-            .callback("Домой 🏠", C.CB_HOME)
-            .adjust(1, 1, 1)
-            .as_markup()
-        )
-        await _send_text(event.bot, chat_id=chat_id, text=T.reviews_page(), keyboard=kb)
+        user_id = user_id or chat_id
+        _remember_section(user_id, C.CB_REVIEWS)
+        await show_review_slide(event.bot, chat_id, user_id, 0)
+
+    @dp.message_callback(CallbackData(C.CB_REVIEW_PREV))
+    async def on_review_prev(event):
+        chat_id, user_id = await _ack(event, C.TOAST_REVIEWS)
+        if chat_id is None:
+            return
+        user_id = user_id or chat_id
+        await show_review_slide(event.bot, chat_id, user_id, _state(user_id).get("review_index", 0) - 1)
+
+    @dp.message_callback(CallbackData(C.CB_REVIEW_NEXT))
+    async def on_review_next(event):
+        chat_id, user_id = await _ack(event, C.TOAST_REVIEWS)
+        if chat_id is None:
+            return
+        user_id = user_id or chat_id
+        await show_review_slide(event.bot, chat_id, user_id, _state(user_id).get("review_index", 0) + 1)
+
+    @dp.message_callback(CallbackData(C.CB_REVIEW_COUNTER))
+    async def on_review_counter(event):
+        """The counter in the middle of the row is a label, not a real button."""
+        _, user_id, _ = _from_event(event)
+        index = _state(user_id).get("review_index", 0) if user_id is not None else 0
+        await _ack(event, f"Отзыв {R.counter_label(index)} ⭐️")
 
     @dp.message_callback(CallbackData(C.CB_JOIN))
     async def on_join(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
-        await show_free_lesson(event.bot, chat_id)
+        await show_free_lesson(event.bot, chat_id, user_id or chat_id)
 
     @dp.message_callback(CallbackData(C.CB_LESSONS))
     async def on_lessons(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
-        await show_lessons(event.bot, chat_id)
+        await show_lessons(event.bot, chat_id, user_id or chat_id)
 
     @dp.message_callback(CallbackData(C.CB_TEACHERS))
     async def on_teachers(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
         if chat_id is None:
             return
-        await show_lessons(event.bot, chat_id)
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Наши преподаватели", C.CB_HOME)
+
+    @dp.message_callback(CallbackData(C.CB_SCHEDULE))
+    async def on_schedule(event):
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        if chat_id is None:
+            return
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Расписание занятий", C.CB_LESSONS)
+
+    @dp.message_callback(CallbackData(C.CB_COURSE))
+    async def on_course(event):
+        chat_id, user_id = await _ack(event, C.TOAST_COURSE)
+        if chat_id is None:
+            return
+        await show_course_menu(event.bot, chat_id, user_id or chat_id)
+
+    @dp.message_callback(CallbackData(C.CB_COURSE_EGE))
+    async def on_course_ege(event):
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        if chat_id is None:
+            return
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Подготовка к ЕГЭ", C.CB_COURSE)
+
+    @dp.message_callback(CallbackData(C.CB_COURSE_OGE))
+    async def on_course_oge(event):
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        if chat_id is None:
+            return
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Подготовка к ОГЭ", C.CB_COURSE)
+
+    @dp.message_callback(CallbackData(C.CB_COURSE_OLYMP))
+    async def on_course_olymp(event):
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        if chat_id is None:
+            return
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Подготовка к олимпиадам", C.CB_COURSE)
 
     @dp.message_callback(CallbackData(C.CB_FREE_LESSON))
     async def on_free_lesson(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
-        await show_free_lesson(event.bot, chat_id)
+        await show_free_lesson(event.bot, chat_id, user_id or chat_id)
 
     @dp.message_callback(CallbackData(C.CB_ABOUT))
     async def on_about(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
+        _remember_section(user_id, C.CB_ABOUT)
+        await _typing(event.bot, chat_id)
         kb = (
             InlineKeyboardBuilder()
-            .callback("🫶 Бесплатная консультация 🫶", C.CB_FREE_LESSON)
-            .callback("Домой 🏠", C.CB_HOME)
+            .callback(C.BTN_FREE_LESSON, C.CB_FREE_LESSON)
+            .callback(C.BTN_HOME, C.CB_HOME)
             .adjust(1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, chat_id=chat_id, text=T.about_page(), keyboard=kb)
+        await _send_text(event.bot, chat_id=chat_id, user_id=user_id, text=T.about_page(), keyboard=kb)
 
     @dp.message_callback(CallbackData(C.CB_ASK_QUESTION))
     async def on_ask_question(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
         kb = (
             InlineKeyboardBuilder()
             .callback("Задать свой вопрос!", C.CB_ASK_QUESTION_WRITE)
-            .callback("Домой 🏠", C.CB_HOME)
+            .callback(C.BTN_HOME, C.CB_HOME)
             .adjust(1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, chat_id=chat_id, text=T.ask_question_page(), keyboard=kb)
+        await _send_text(event.bot, chat_id=chat_id, user_id=user_id, text=T.ask_question_page(), keyboard=kb)
 
     @dp.message_callback(CallbackData(C.CB_ASK_QUESTION_WRITE))
     async def on_ask_question_write(event):
         chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
-        _state(user_id or chat_id)["awaiting_question"] = True
-        await _send_text(event.bot, chat_id=chat_id, text=T.ask_question_prompt(), keyboard=_home_keyboard())
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
+        _state(user_id)["awaiting_question"] = True
+        await _send_text(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.ask_question_prompt(),
+            keyboard=_home_keyboard(),
+        )
 
     @dp.message_callback(CallbackData(C.CB_BOOK_CONSULTATION))
     async def on_book_consultation(event):
@@ -447,9 +669,11 @@ def build_dispatcher() -> Dispatcher:
         chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
+        await _clear_screen(bot, user_id or chat_id)
         await _send_text(
             bot,
             chat_id=chat_id,
+            user_id=user_id or chat_id,
             text=T.booking_thanks(MAX_MANAGER_CONTACT),
             keyboard=_home_keyboard(),
         )
@@ -471,78 +695,103 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.message_callback(CallbackData(C.CB_MATERIALS))
     async def on_materials(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event, C.TOAST_MATERIALS)
         if chat_id is None:
             return
-        await show_materials(event.bot, chat_id)
+        await show_materials(event.bot, chat_id, user_id or chat_id)
+
+    @dp.message_callback(CallbackData(C.CB_MATERIALS_EGE))
+    async def on_materials_ege(event):
+        chat_id, user_id = await _ack(event, C.TOAST_MATERIALS)
+        if chat_id is None:
+            return
+        await show_materials_ege(event.bot, chat_id, user_id or chat_id)
+
+    @dp.message_callback(CallbackData(C.CB_MATERIALS_OGE))
+    async def on_materials_oge(event):
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        if chat_id is None:
+            return
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Материалы для ОГЭ", C.CB_MATERIALS)
+
+    @dp.message_callback(CallbackData(C.CB_MATERIALS_OLYMP))
+    async def on_materials_olymp(event):
+        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        if chat_id is None:
+            return
+        await show_stub(event.bot, chat_id, user_id or chat_id, "Материалы для олимпиад", C.CB_MATERIALS)
+
+    def _material_keyboard(download_label: str, url: str) -> dict[str, Any]:
+        return (
+            InlineKeyboardBuilder()
+            .link(download_label, url)
+            .callback(C.BTN_BACK, C.CB_MATERIALS_EGE)
+            .callback(C.BTN_HOME, C.CB_HOME)
+            .adjust(1, 2)
+            .as_markup()
+        )
 
     @dp.message_callback(CallbackData(C.CB_PHRASES))
     async def on_phrases(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event, C.TOAST_MATERIALS)
         if chat_id is None:
             return
-        kb = (
-            InlineKeyboardBuilder()
-            .link("Скачать 📥", C.YANDEX_PHRASES_URL)
-            .callback("Назад ⏪", C.CB_MATERIALS)
-            .adjust(1, 1)
-            .as_markup()
-        )
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
         await _send_photo(
             event.bot,
             chat_id=chat_id,
+            user_id=user_id,
             photo_path=C.PHRASES_COVER_PATH,
             caption=T.phrases_material(),
-            keyboard=kb,
+            keyboard=_material_keyboard("Скачать 📥", C.YANDEX_PHRASES_URL),
         )
 
     @dp.message_callback(CallbackData(C.CB_TOP25))
     async def on_top25(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event, C.TOAST_MATERIALS)
         if chat_id is None:
             return
-        kb = (
-            InlineKeyboardBuilder()
-            .link("Скачать 📥", C.YANDEX_TOP25_URL)
-            .callback("Назад ⏪", C.CB_MATERIALS)
-            .adjust(1, 1)
-            .as_markup()
-        )
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
         await _send_photo(
             event.bot,
             chat_id=chat_id,
+            user_id=user_id,
             photo_path=C.TOP25_COVER_PATH,
             caption=T.top25_material(),
-            keyboard=kb,
+            keyboard=_material_keyboard("Скачать 📥", C.YANDEX_TOP25_URL),
         )
 
     @dp.message_callback(CallbackData(C.CB_WRITING))
     async def on_writing(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event, C.TOAST_MATERIALS)
         if chat_id is None:
             return
-        kb = (
-            InlineKeyboardBuilder()
-            .link("Забрать 📥", C.YANDEX_WRITING_URL)
-            .callback("Назад ⏪", C.CB_MATERIALS)
-            .adjust(1, 1)
-            .as_markup()
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
+        await _send_text(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.writing_material(),
+            keyboard=_material_keyboard("Забрать 📥", C.YANDEX_WRITING_URL),
         )
-        await _send_text(event.bot, chat_id=chat_id, text=T.writing_material(), keyboard=kb)
 
     @dp.message_callback(CallbackData(C.CB_MAGAZINES))
     async def on_magazines(event):
-        chat_id, _ = await _ack(event)
+        chat_id, user_id = await _ack(event, C.TOAST_MATERIALS)
         if chat_id is None:
             return
-        kb = (
-            InlineKeyboardBuilder()
-            .link("Забрать 📥", C.YANDEX_MAGAZINES_URL)
-            .callback("Назад ⏪", C.CB_MATERIALS)
-            .adjust(1, 1)
-            .as_markup()
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
+        await _send_text(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.magazines_material(),
+            keyboard=_material_keyboard("Забрать 📥", C.YANDEX_MAGAZINES_URL),
         )
-        await _send_text(event.bot, chat_id=chat_id, text=T.magazines_material(), keyboard=kb)
 
     @dp.message_created()
     async def on_text_message(event):
@@ -574,9 +823,11 @@ def build_dispatcher() -> Dispatcher:
             except Exception:
                 logger.exception("Failed to send question to MAX admin")
 
+        await _clear_screen(event.bot, state_key)
         await _send_text(
             event.bot,
             chat_id=chat_id,
+            user_id=state_key,
             text=T.ask_question_thanks(),
             keyboard=_home_keyboard(),
         )
