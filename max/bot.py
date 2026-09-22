@@ -443,6 +443,18 @@ def build_dispatcher() -> Dispatcher:
             keyboard=_profile_keyboard(C.CB_COURSE_EGE, C.CB_COURSE_OGE, C.CB_COURSE_OLYMP),
         )
 
+    async def show_course_ege(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
+        _remember_section(user_id, C.CB_COURSE_EGE)
+        await _typing(bot, chat_id)
+        await _send_text(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.course_ege_page(for_max=True),
+            keyboard=_stub_keyboard(C.CB_COURSE),
+        )
+
     async def show_materials(bot: Bot, chat_id: int, user_id: int) -> None:
         await _clear_screen(bot, user_id)
         await _send_text(
@@ -587,10 +599,10 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.message_callback(CallbackData(C.CB_COURSE_EGE))
     async def on_course_ege(event):
-        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        chat_id, user_id = await _ack(event, C.TOAST_COURSE)
         if chat_id is None:
             return
-        await show_stub(event.bot, chat_id, user_id or chat_id, "Подготовка к ЕГЭ", C.CB_COURSE)
+        await show_course_ege(event.bot, chat_id, user_id or chat_id)
 
     @dp.message_callback(CallbackData(C.CB_COURSE_OGE))
     async def on_course_oge(event):

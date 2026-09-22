@@ -605,7 +605,30 @@ async def show_stub(
 
 
 async def show_course_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_stub(update, context, "Подготовка к ЕГЭ", C.CB_COURSE)
+    """ЕГЭ tariff page. Custom emoji need Premium on the bot owner's account."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_COURSE)
+
+    await reset_screens(update, context)
+    await show_typing(update, context)
+
+    user_id = update.effective_user.id
+    remember_section(context, user_id, C.CB_COURSE_EGE)
+    keyboard = [
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [
+            InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_COURSE),
+            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+        ],
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    try:
+        msg = await query.message.reply_text(T.course_ege_page(), reply_markup=reply_markup)
+    except BadRequest as e:
+        # Without Premium Telegram rejects the whole message, custom emoji included.
+        logger.warning("ЕГЭ page with custom emoji was rejected, sending fallback: %s", e)
+        msg = await query.message.reply_text(T.course_ege_page(for_max=True), reply_markup=reply_markup)
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def show_course_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

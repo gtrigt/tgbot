@@ -138,6 +138,75 @@ def course_menu() -> str:
     return "К чему вы бы хотели подготовиться?"
 
 
+def _tg_emoji(fallback: str, emoji_id: str) -> str:
+    return f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
+
+
+# Custom emoji on the ЕГЭ tariff screen. The character inside the tag is what
+# MAX and Telegram clients without custom emoji show instead.
+_EGE_SPARK = _tg_emoji("🌟", "5411580276662897671")
+_EGE_ARROW_STANDARD = _tg_emoji("🍂", "5440456810672696033")
+_EGE_ARROW_PRO = _tg_emoji("🍂", "5429372058427470897")
+_EGE_ARROW_VIP = _tg_emoji("🍂", "5440649508675399942")
+_EGE_PIN_STANDARD = _tg_emoji("📌", "5460889799755842730")
+_EGE_PIN_PRO = _tg_emoji("📌", "5461027178579774083")
+_EGE_PIN_VIP = _tg_emoji("📌", "5429265319900243655")
+_EGE_ALERT = _tg_emoji("🌟", "5411336395534930322")
+
+
+def course_ege_page(*, for_max: bool = False) -> str:
+    """Tariff explanation for the ЕГЭ course.
+
+    Bold spans follow the saved-message screenshots. There is no italic.
+    ``for_max`` keeps the same words, but swaps Telegram-only markup for a
+    plain fallback: custom emoji become the character inside the tag, and the
+    green quotation bar becomes a vertical bar.
+    """
+    spark = _EGE_SPARK
+    arrow_standard = _EGE_ARROW_STANDARD
+    arrow_pro = _EGE_ARROW_PRO
+    arrow_vip = _EGE_ARROW_VIP
+    pin_standard = _EGE_PIN_STANDARD
+    pin_pro = _EGE_PIN_PRO
+    pin_vip = _EGE_PIN_VIP
+    alert = _EGE_ALERT
+    quote = (
+        "<blockquote>Более того, каждые 2 недели мы проводим абсолютно "
+        "бесплатное занятие по номерам 19-36</blockquote>"
+    )
+    if for_max:
+        spark = "🌟"
+        arrow_standard = arrow_pro = arrow_vip = "🍂"
+        pin_standard = pin_pro = pin_vip = "📌"
+        alert = "🌟"
+        quote = (
+            "▍ Более того, каждые 2 недели мы проводим абсолютно "
+            "бесплатное занятие по номерам 19-36"
+        )
+
+    return (
+        "Для вашего удобства мы создали систему <b>тарифов</b>. "
+        f"Для наглядности мы продемонстрируем их на <b>Юскулыче</b> {spark}\n\n"
+        f'<b>"Стандарт"</b> {arrow_standard}\n'
+        f"{pin_standard} Юскулыч является самостоятельным учеником и взял тариф "
+        "с <b>3 занятиями</b> в неделю, которые помогут ему наработать сильную базу "
+        "и написать <b>ЕГЭ на высокие баллы</b>\n\n"
+        f'<b>"Про"</b> {arrow_pro}\n'
+        f"{pin_pro} Юскулычу все-таки интересно более глубокое погружение в язык. "
+        'Помимо 3 занятий в неделю он сможет посещать Speaking Club и 2 доп. '
+        'занятия формата "Разбор" (подробнее о форматах в разделе "расписание")\n\n'
+        f'<b>"VIP"</b> {arrow_vip}\n'
+        f"{pin_vip} Юскулыч уверен в том, что <b>напишет экзамен на 90+</b>, ведь он "
+        "заряжен на все 100%. Каждую неделю он может посещать более 5 занятий: "
+        '<b>1 "Лекция", 2 занятия, 1 "Разбор" и наши клубы!</b> Более того, его '
+        "полностью сопроводят в поступлении в <b>ВУЗ мечты</b>, поэтому он не "
+        "волнуется от слова совсем.\n\n"
+        f'{alert} Обязательно посмотрите в раздел <b>"Расписание"</b>, там много '
+        f"интересного!\n\n"
+        f"{quote}"
+    )
+
+
 def materials_profile_menu() -> str:
     return "К чему вы готовитесь? Мы подготовили материалы специально под ваш профиль"
 
