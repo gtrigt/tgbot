@@ -198,12 +198,11 @@ def _main_menu_keyboard() -> dict[str, Any]:
         .callback(C.BTN_COURSE, C.CB_COURSE)
         .callback("Отзывы ⭐️", C.CB_REVIEWS)
         .callback("Наши уроки ✍️", C.CB_LESSONS)
-        .callback("Преподаватели 🧑‍🏫", C.CB_TEACHERS)
         .callback("Полезные материалы 📝", C.CB_MATERIALS)
         .callback(C.BTN_FREE_LESSON, C.CB_FREE_LESSON)
         .callback("Задать вопрос ✏️", C.CB_ASK_QUESTION)
         .callback(C.BTN_ABOUT, C.CB_ABOUT)
-        .adjust(1, 1, 2, 1, 1, 1, 1)
+        .adjust(1, 1, 1, 1, 1, 1, 1)
     )
     return builder.as_markup()
 
@@ -596,13 +595,6 @@ def build_dispatcher() -> Dispatcher:
         if chat_id is None:
             return
         await show_lessons(event.bot, chat_id, user_id or chat_id)
-
-    @dp.message_callback(CallbackData(C.CB_TEACHERS))
-    async def on_teachers(event):
-        chat_id, user_id = await _ack(event, C.TOAST_SOON)
-        if chat_id is None:
-            return
-        await show_stub(event.bot, chat_id, user_id or chat_id, "Наши преподаватели", C.CB_HOME)
 
     @dp.message_callback(CallbackData(C.CB_SCHEDULE))
     async def on_schedule(event):

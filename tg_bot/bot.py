@@ -160,10 +160,7 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
     keyboard = [
         [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
         [InlineKeyboardButton("Отзывы ⭐️", callback_data=C.CB_REVIEWS)],
-        [
-            InlineKeyboardButton("Наши уроки ✍️", callback_data=C.CB_LESSONS),
-            InlineKeyboardButton("Преподаватели 🧑‍🏫", callback_data=C.CB_TEACHERS)
-        ],
+        [InlineKeyboardButton("Наши уроки ✍️", callback_data=C.CB_LESSONS)],
         [InlineKeyboardButton("Полезные материалы 📝", callback_data=C.CB_MATERIALS)],
         [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
         [InlineKeyboardButton("Задать вопрос ✏️", callback_data=C.CB_ASK_QUESTION)],
@@ -680,10 +677,6 @@ async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 async def show_choose_tariff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await show_stub(update, context, "Выбор тарифа", C.CB_COURSE_EGE)
-
-
-async def show_teachers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_stub(update, context, "Наши преподаватели", C.CB_HOME)
 
 
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1298,7 +1291,6 @@ def main() -> None:
     application.add_handler(CallbackQueryHandler(show_ask_question, pattern=f"^{C.CB_ASK_QUESTION}$"))
     application.add_handler(CallbackQueryHandler(start_ask_question_write, pattern=f"^{C.CB_ASK_QUESTION_WRITE}$"))
     application.add_handler(CallbackQueryHandler(show_lessons, pattern=f"^{C.CB_LESSONS}$"))
-    application.add_handler(CallbackQueryHandler(show_teachers, pattern=f"^{C.CB_TEACHERS}$"))
     application.add_handler(CallbackQueryHandler(show_schedule, pattern=f"^{C.CB_SCHEDULE}$"))
     application.add_handler(CallbackQueryHandler(show_choose_tariff, pattern=f"^{C.CB_CHOOSE_TARIFF}$"))
     application.add_handler(CallbackQueryHandler(show_about, pattern=f"^{C.CB_ABOUT}$"))
