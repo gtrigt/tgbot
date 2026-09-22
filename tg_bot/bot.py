@@ -735,6 +735,19 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
         C.CB_TARIFF_PRO: "Про",
         C.CB_TARIFF_VIP: "VIP",
     }.get(query.data, "Не указан")
+    username = f"@{user.username}" if user.username else "Нет username"
+    await notify_telegram_admin(
+        context,
+        T.admin_course_booking_message(
+            user_id=user_id,
+            username=username,
+            first_name=user.first_name or "Не указано",
+            last_name=user.last_name or "Не указано",
+            language=user.language_code or "Не указан",
+            profile_hint=f"tg://user?id={user_id}",
+            tariff=tariff,
+        ),
+    )
 
     await clear_current_screen(update, context)
     msg = await context.bot.send_message(
@@ -745,26 +758,6 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
         ),
     )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
-
-    if not ADMIN_ID:
-        logger.warning("⚠️ ADMIN_ID not set - course booking notification skipped")
-        return
-
-    username = f"@{user.username}" if user.username else "Нет username"
-    admin_message = T.admin_course_booking_message(
-        user_id=user_id,
-        username=username,
-        first_name=user.first_name or "Не указано",
-        last_name=user.last_name or "Не указано",
-        language=user.language_code or "Не указан",
-        profile_hint=f"tg://user?id={user_id}",
-        tariff=tariff,
-    )
-    try:
-        await context.bot.send_message(chat_id=ADMIN_ID, text=admin_message)
-        logger.info("✅ Admin notified about course booking %s from user %s", tariff, user_id)
-    except Exception as e:
-        logger.error("❌ Failed to send course booking to admin: %s", e, exc_info=True)
 
 
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1281,59 +1274,53 @@ async def handle_magazines(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     context.user_data[f'material_writing_{user_id}'] = magazines_msg.message_id
 
 
+async def notify_telegram_admin(context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+    """Tell the school admin about a booking. Independent of the user's screen."""
+    if not ADMIN_ID:
+        logger.warning("ADMIN_ID is empty, so the booking was not sent to an admin")
+        return
+    try:
+        await context.bot.send_message(chat_id=ADMIN_ID, text=text)
+        logger.info("Admin %s notified", ADMIN_ID)
+    except Forbidden:
+        logger.error(
+            "Admin %s has not opened this bot and pressed Start, or has blocked it. "
+            "The booking was not delivered.",
+            ADMIN_ID,
+        )
+    except Exception:
+        logger.exception("Failed to notify admin %s", ADMIN_ID)
+
+
 async def handle_book_consultation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle consultation booking: thank user and notify admin."""
     query = update.callback_query
     await safe_answer(query)
-    
+
     user = update.effective_user
     user_id = user.id
-    
-    # Delete current screen to keep chat clean
+    username = f"@{user.username}" if user.username else "Нет username"
+    await notify_telegram_admin(
+        context,
+        T.admin_booking_message(
+            user_id=user_id,
+            username=username,
+            first_name=user.first_name or "Не указано",
+            last_name=user.last_name or "Не указано",
+            language=user.language_code or "Не указан",
+            profile_hint=f"tg://user?id={user_id}",
+        ),
+    )
+
     await clear_current_screen(update, context)
-    
-    # 1. Send thank you message to the user with contact info
-    thank_you_message = T.booking_thanks(MANAGER_CONTACT)
-    
-    keyboard = [
-        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send thank you message to user
-    msg = await query.message.reply_text(thank_you_message, reply_markup=reply_markup)
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=T.booking_thanks(MANAGER_CONTACT),
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
+        ),
+    )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    
-    # 2. Send notification to admin (if ADMIN_ID is set)
-    if ADMIN_ID:
-        # Gather all available user information
-        username = f"@{user.username}" if user.username else "Нет username"
-        first_name = user.first_name if user.first_name else "Не указано"
-        last_name = user.last_name if user.last_name else "Не указано"
-        language = user.language_code if user.language_code else "Не указан"
-        
-        # Create admin notification message
-        admin_message = (
-            "🔔 <b>НОВАЯ ЗАПИСЬ НА КОНСУЛЬТАЦИЮ!</b>\n\n"
-            f"<b>User ID:</b> <code>{user_id}</code>\n"
-            f"<b>Username:</b> {username}\n"
-            f"<b>Имя:</b> {first_name}\n"
-            f"<b>Фамилия:</b> {last_name}\n"
-            f"<b>Язык:</b> {language}\n\n"
-            f"<i>Профиль:</i> tg://user?id={user_id}"
-        )
-        
-        try:
-            # Send notification to admin
-            await context.bot.send_message(
-                chat_id=ADMIN_ID,
-                text=admin_message
-            )
-            logger.info(f"✅ Admin notified about booking from user {user_id}")
-        except Exception as e:
-            logger.error(f"❌ Failed to send notification to admin: {e}", exc_info=True)
-    else:
-        logger.warning("⚠️ ADMIN_ID not set - admin notification skipped")
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1350,6 +1337,10 @@ def main() -> None:
     """Start the bot with optimized settings."""
     from config import require_telegram_config
     require_telegram_config()
+    if ADMIN_ID:
+        logger.info("Bookings will be sent to Telegram admin %s", ADMIN_ID)
+    else:
+        logger.warning("ADMIN_ID is empty. Consultation and course bookings will not reach an admin.")
     from telegram.request import HTTPXRequest
     
     # OPTIMIZED: Custom request with larger connection pool and better timeouts

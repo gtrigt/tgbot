@@ -1,5 +1,11 @@
 """All user-facing message texts for USCHOOL bots."""
 
+import html
+
+
+def _esc(value: object) -> str:
+    return html.escape(str(value), quote=False)
+
 
 def start_unverified() -> str:
     return (
@@ -287,13 +293,13 @@ def admin_course_booking_message(
     return (
         "🔔 <b>НОВАЯ ЗАПИСЬ НА КУРС!</b>\n\n"
         "<b>Курс:</b> ЕГЭ\n"
-        f"<b>Тариф:</b> {tariff}\n\n"
+        f"<b>Тариф:</b> {_esc(tariff)}\n\n"
         f"<b>User ID:</b> <code>{user_id}</code>\n"
-        f"<b>Username:</b> {username}\n"
-        f"<b>Имя:</b> {first_name}\n"
-        f"<b>Фамилия:</b> {last_name}\n"
-        f"<b>Язык:</b> {language}\n\n"
-        f"<i>Профиль:</i> {profile_hint}"
+        f"<b>Username:</b> {_esc(username)}\n"
+        f"<b>Имя:</b> {_esc(first_name)}\n"
+        f"<b>Фамилия:</b> {_esc(last_name)}\n"
+        f"<b>Язык:</b> {_esc(language)}\n\n"
+        f"<i>Профиль:</i> {_esc(profile_hint)}"
     )
 
 
@@ -309,11 +315,11 @@ def admin_booking_message(
     return (
         "🔔 <b>НОВАЯ ЗАПИСЬ НА КОНСУЛЬТАЦИЮ!</b>\n\n"
         f"<b>User ID:</b> <code>{user_id}</code>\n"
-        f"<b>Username:</b> {username}\n"
-        f"<b>Имя:</b> {first_name}\n"
-        f"<b>Фамилия:</b> {last_name}\n"
-        f"<b>Язык:</b> {language}\n\n"
-        f"<i>Профиль:</i> {profile_hint}"
+        f"<b>Username:</b> {_esc(username)}\n"
+        f"<b>Имя:</b> {_esc(first_name)}\n"
+        f"<b>Фамилия:</b> {_esc(last_name)}\n"
+        f"<b>Язык:</b> {_esc(language)}\n\n"
+        f"<i>Профиль:</i> {_esc(profile_hint)}"
     )
 
 

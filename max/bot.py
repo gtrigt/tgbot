@@ -657,6 +657,25 @@ def build_dispatcher() -> Dispatcher:
         if chat_id is None:
             return
         user_id = user_id or chat_id
+        if not MAX_ADMIN_ID:
+            logger.warning("MAX_ADMIN_ID is empty, so the course booking was not sent to an admin")
+        else:
+            user = event.update.callback.user if event.update.callback else None
+            username = getattr(user, "username", None)
+            admin_text = T.admin_course_booking_message(
+                user_id=user_id,
+                username=f"@{username}" if username else "Нет username",
+                first_name=getattr(user, "first_name", None) or "Не указано",
+                last_name=getattr(user, "last_name", None) or "Не указано",
+                language=getattr(event.update, "user_locale", None) or "Не указан",
+                profile_hint=_profile_hint(user_id),
+                tariff=tariff,
+            )
+            try:
+                await bot.send_message(user_id=MAX_ADMIN_ID, text=admin_text, format=HTML)
+                logger.info("MAX admin %s notified about course tariff %s", MAX_ADMIN_ID, tariff)
+            except Exception:
+                logger.exception("Failed to notify MAX admin %s about a course booking", MAX_ADMIN_ID)
         await _clear_screen(bot, user_id)
         await _send_text(
             bot,
@@ -665,24 +684,6 @@ def build_dispatcher() -> Dispatcher:
             text=T.course_booking_thanks(MAX_MANAGER_CONTACT),
             keyboard=_home_keyboard(),
         )
-        if not MAX_ADMIN_ID:
-            logger.warning("MAX_ADMIN_ID not set - course booking notification skipped")
-            return
-        user = event.update.callback.user if event.update.callback else None
-        username = getattr(user, "username", None)
-        admin_text = T.admin_course_booking_message(
-            user_id=user_id,
-            username=f"@{username}" if username else "Нет username",
-            first_name=getattr(user, "first_name", None) or "Не указано",
-            last_name=getattr(user, "last_name", None) or "Не указано",
-            language=getattr(event.update, "user_locale", None) or "Не указан",
-            profile_hint=_profile_hint(user_id),
-            tariff=tariff,
-        )
-        try:
-            await bot.send_message(user_id=MAX_ADMIN_ID, text=admin_text, format=HTML)
-        except Exception:
-            logger.exception("Failed to notify MAX admin about course booking")
 
     @dp.message_callback(CallbackData(C.CB_TARIFF_STANDARD))
     async def on_tariff_standard(event):
@@ -787,16 +788,9 @@ def build_dispatcher() -> Dispatcher:
         chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
-        await _clear_screen(bot, user_id or chat_id)
-        await _send_text(
-            bot,
-            chat_id=chat_id,
-            user_id=user_id or chat_id,
-            text=T.booking_thanks(MAX_MANAGER_CONTACT),
-            keyboard=_home_keyboard(),
-        )
-
-        if MAX_ADMIN_ID:
+        if not MAX_ADMIN_ID:
+            logger.warning("MAX_ADMIN_ID is empty, so the consultation was not sent to an admin")
+        else:
             user = event.update.callback.user if event.update.callback else None
             username = getattr(user, "username", None)
             admin_text = T.admin_booking_message(
@@ -809,8 +803,18 @@ def build_dispatcher() -> Dispatcher:
             )
             try:
                 await bot.send_message(user_id=MAX_ADMIN_ID, text=admin_text, format=HTML)
+                logger.info("MAX admin %s notified about a consultation", MAX_ADMIN_ID)
             except Exception:
-                logger.exception("Failed to notify MAX admin")
+                logger.exception("Failed to notify MAX admin %s about a consultation", MAX_ADMIN_ID)
+
+        await _clear_screen(bot, user_id or chat_id)
+        await _send_text(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id or chat_id,
+            text=T.booking_thanks(MAX_MANAGER_CONTACT),
+            keyboard=_home_keyboard(),
+        )
 
     @dp.message_callback(CallbackData(C.CB_MATERIALS))
     async def on_materials(event):
@@ -1042,6 +1046,10 @@ async def main() -> None:
 
     me = await bot.get_me()
     logger.info("MAX bot identity: id=%s username=%s", me.user_id, me.username)
+    if MAX_ADMIN_ID:
+        logger.info("Bookings will be sent to MAX admin %s", MAX_ADMIN_ID)
+    else:
+        logger.warning("MAX_ADMIN_ID is empty. Consultation and course bookings will not reach an admin.")
 
     if MAX_USE_POLLING or not WEBHOOK_URL:
         await _clear_webhooks(bot)
