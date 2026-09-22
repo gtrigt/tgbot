@@ -724,8 +724,47 @@ async def hide_tariff_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """The three tariffs are on the keyboard; their screens are not written yet."""
-    await safe_answer(update.callback_query)
+    """Thank the user for picking a tariff and notify the admin."""
+    query = update.callback_query
+    await safe_answer(query)
+
+    user = update.effective_user
+    user_id = user.id
+    tariff = {
+        C.CB_TARIFF_STANDARD: "Стандарт",
+        C.CB_TARIFF_PRO: "Про",
+        C.CB_TARIFF_VIP: "VIP",
+    }.get(query.data, "Не указан")
+
+    await clear_current_screen(update, context)
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=T.course_booking_thanks(MANAGER_CONTACT),
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
+        ),
+    )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+    if not ADMIN_ID:
+        logger.warning("⚠️ ADMIN_ID not set - course booking notification skipped")
+        return
+
+    username = f"@{user.username}" if user.username else "Нет username"
+    admin_message = T.admin_course_booking_message(
+        user_id=user_id,
+        username=username,
+        first_name=user.first_name or "Не указано",
+        last_name=user.last_name or "Не указано",
+        language=user.language_code or "Не указан",
+        profile_hint=f"tg://user?id={user_id}",
+        tariff=tariff,
+    )
+    try:
+        await context.bot.send_message(chat_id=ADMIN_ID, text=admin_message)
+        logger.info("✅ Admin notified about course booking %s from user %s", tariff, user_id)
+    except Exception as e:
+        logger.error("❌ Failed to send course booking to admin: %s", e, exc_info=True)
 
 
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

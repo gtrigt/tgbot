@@ -651,17 +651,50 @@ def build_dispatcher() -> Dispatcher:
             return
         await _swap_ege_keyboard(event.bot, user_id or chat_id, _ege_keyboard())
 
+    async def book_course(event, tariff: str) -> None:
+        bot = event.bot
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
+            return
+        user_id = user_id or chat_id
+        await _clear_screen(bot, user_id)
+        await _send_text(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.course_booking_thanks(MAX_MANAGER_CONTACT),
+            keyboard=_home_keyboard(),
+        )
+        if not MAX_ADMIN_ID:
+            logger.warning("MAX_ADMIN_ID not set - course booking notification skipped")
+            return
+        user = event.update.callback.user if event.update.callback else None
+        username = getattr(user, "username", None)
+        admin_text = T.admin_course_booking_message(
+            user_id=user_id,
+            username=f"@{username}" if username else "Нет username",
+            first_name=getattr(user, "first_name", None) or "Не указано",
+            last_name=getattr(user, "last_name", None) or "Не указано",
+            language=getattr(event.update, "user_locale", None) or "Не указан",
+            profile_hint=_profile_hint(user_id),
+            tariff=tariff,
+        )
+        try:
+            await bot.send_message(user_id=MAX_ADMIN_ID, text=admin_text, format=HTML)
+        except Exception:
+            logger.exception("Failed to notify MAX admin about course booking")
+
     @dp.message_callback(CallbackData(C.CB_TARIFF_STANDARD))
     async def on_tariff_standard(event):
-        await _ack(event)
+        await book_course(event, "Стандарт")
 
     @dp.message_callback(CallbackData(C.CB_TARIFF_PRO))
     async def on_tariff_pro(event):
-        await _ack(event)
+        await book_course(event, "Про")
 
     @dp.message_callback(CallbackData(C.CB_TARIFF_VIP))
     async def on_tariff_vip(event):
-        await _ack(event)
+        await book_course(event, "VIP")
 
     @dp.message_callback(CallbackData(C.CB_COURSE))
     async def on_course(event):
@@ -765,12 +798,13 @@ def build_dispatcher() -> Dispatcher:
 
         if MAX_ADMIN_ID:
             user = event.update.callback.user if event.update.callback else None
+            username = getattr(user, "username", None)
             admin_text = T.admin_booking_message(
                 user_id=user_id or chat_id,
-                username=getattr(user, "username", None) or "Нет username",
+                username=f"@{username}" if username else "Нет username",
                 first_name=getattr(user, "first_name", None) or "Не указано",
                 last_name=getattr(user, "last_name", None) or "Не указано",
-                language="Не указан",
+                language=getattr(event.update, "user_locale", None) or "Не указан",
                 profile_hint=_profile_hint(user_id or chat_id),
             )
             try:

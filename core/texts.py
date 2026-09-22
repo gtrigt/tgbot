@@ -266,6 +266,37 @@ def booking_thanks(manager_contact: str) -> str:
     )
 
 
+def course_booking_thanks(manager_contact: str) -> str:
+    return (
+        "Благодарим за запись на курс 🌟\n"
+        "В ближайшее время мы с Вами свяжемся, чтобы обсудить детали! ❤️\n\n"
+        f"Также, вы можете сами написать нам в <b>личные сообщения</b> на случай, если у вас стоит скрытый <i>никнейм профиля</i>: {manager_contact} ✏️"
+    )
+
+
+def admin_course_booking_message(
+    *,
+    user_id: int,
+    username: str,
+    first_name: str,
+    last_name: str,
+    language: str,
+    profile_hint: str,
+    tariff: str,
+) -> str:
+    return (
+        "🔔 <b>НОВАЯ ЗАПИСЬ НА КУРС!</b>\n\n"
+        "<b>Курс:</b> ЕГЭ\n"
+        f"<b>Тариф:</b> {tariff}\n\n"
+        f"<b>User ID:</b> <code>{user_id}</code>\n"
+        f"<b>Username:</b> {username}\n"
+        f"<b>Имя:</b> {first_name}\n"
+        f"<b>Фамилия:</b> {last_name}\n"
+        f"<b>Язык:</b> {language}\n\n"
+        f"<i>Профиль:</i> {profile_hint}"
+    )
+
+
 def admin_booking_message(
     *,
     user_id: int,
