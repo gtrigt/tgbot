@@ -17,30 +17,41 @@ class ReviewSlide:
 
 
 # Real reviews live in materials/reviews/. The files themselves are not in git:
-# ksenia_review.png, danya.png, malikafin.mp4.
+# ksenia_review.png, danya.png, malikafin_comp.mp4.
+# Names are bold, achievement lines are italic. The review quote stays regular.
 SLIDES: list[ReviewSlide] = [
     ReviewSlide(
         kind="photo",
         path="materials/reviews/ksenia_review.png",
         caption=(
-            "Ксения\n"
-            "- Призер ВсОШ по Английскому языку 🏆\n"
-            "- Призер нескольких Перечневых Олимпиад за 2024/2025 и 2025/2026 годы 🥇"
+            "<b>Ксения</b>\n"
+            "<i>- Призер ВсОШ по Английскому языку 🏆\n"
+            "- Призер нескольких Перечневых Олимпиад за 2024/2025 и 2025/2026 годы 🥇</i>"
         ),
     ),
     ReviewSlide(
         kind="photo",
         path="materials/reviews/danya.png",
         caption=(
-            "Даниил\n"
-            "- Подготовка к ЕГЭ\n"
-            "- Поступил в РУДН 🥇"
+            "<b>Даниил</b>\n"
+            "<i>- Подготовка к ЕГЭ\n"
+            "- Поступил в РУДН 🥇</i>\n"
+            "\n"
+            "Хочу сказать большое спасибо Марату за занятия!\n"
+            "Мне очень нравится, как проходят уроки. Объясняют всё очень понятно и простым языком. "
+            "Я стал лучше говорить и понимать английскую речь на слух. Постоянно разбираем актуальные "
+            "задания из ЕГЭ. Уроки проходят в комфортной атмосфере. Советую )\n"
+            "Слова особенно запоминаются, когда материал преподносится не скучно, а в необычных форматах, "
+            "например шутки и истории"
         ),
     ),
     ReviewSlide(
         kind="video",
-        path="materials/reviews/malikafin.mp4",
-        caption="Малика\nОГЭ 67/68 за 4 месяца 🥇",
+        path="materials/reviews/malikafin_comp.mp4",
+        caption=(
+            "<b>Малика</b>\n"
+            "<i>ОГЭ 67/68 за 4 месяца 🥇</i>"
+        ),
     ),
 ]
 

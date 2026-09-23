@@ -8,7 +8,7 @@ import logging
 import os
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
-from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputMediaPhoto, InputMediaVideo
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputFile, InputMediaPhoto, InputMediaVideo
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
 from telegram.constants import ChatAction, ChatMemberStatus, ParseMode
 from telegram.error import TelegramError, BadRequest, Forbidden
@@ -317,6 +317,15 @@ def reviews_keyboard(index: int) -> InlineKeyboardMarkup:
     ])
 
 
+# A review video is uploaded from disk the first time. 30s is not enough for that.
+_REVIEW_VIDEO_TIMEOUT = {
+    "read_timeout": 180,
+    "write_timeout": 180,
+    "connect_timeout": 20,
+    "pool_timeout": 10,
+}
+
+
 def cache_slide_file_id(context: ContextTypes.DEFAULT_TYPE, slide: R.ReviewSlide, msg) -> None:
     """Remember Telegram's file_id so the next slide flip is instant."""
     if slide.kind == "video" and msg.video:
@@ -352,9 +361,15 @@ async def send_review_slide(update: Update, context: ContextTypes.DEFAULT_TYPE, 
         elif os.path.exists(slide.path):
             with open(slide.path, "rb") as media_file:
                 if slide.kind == "video":
+                    size = os.path.getsize(slide.path)
+                    logger.info("Uploading review video %s (%s bytes)", slide.path, size)
                     msg = await bot.send_video(
-                        chat_id=chat_id, video=media_file,
-                        caption=slide.caption, reply_markup=reply_markup,
+                        chat_id=chat_id,
+                        video=InputFile(media_file, filename=os.path.basename(slide.path)),
+                        caption=slide.caption,
+                        reply_markup=reply_markup,
+                        supports_streaming=True,
+                        **_REVIEW_VIDEO_TIMEOUT,
                     )
                 else:
                     msg = await bot.send_photo(
@@ -363,7 +378,11 @@ async def send_review_slide(update: Update, context: ContextTypes.DEFAULT_TYPE, 
                     )
             cache_slide_file_id(context, slide, msg)
         else:
-            logger.warning(f"Review media not found: {slide.path}")
+            logger.warning(
+                "Review media not found: %s (looked in %s)",
+                slide.path,
+                os.path.abspath(slide.path),
+            )
             msg = await bot.send_message(chat_id=chat_id, text=slide.caption, reply_markup=reply_markup)
     except Exception as e:
         logger.error(f"Error sending review slide {index}: {e}", exc_info=True)
@@ -402,19 +421,42 @@ async def flip_review(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     media_file = None
     if media_source is None:
         if not os.path.exists(slide.path):
-            logger.warning(f"Review media not found: {slide.path}")
+            logger.warning(
+                "Review media not found: %s (looked in %s)",
+                slide.path,
+                os.path.abspath(slide.path),
+            )
             await send_review_slide(update, context, index)
             return
         media_file = open(slide.path, "rb")
-        media_source = media_file
+        media_source = (
+            InputFile(media_file, filename=os.path.basename(slide.path))
+            if slide.kind == "video"
+            else media_file
+        )
 
     try:
-        media = (
-            InputMediaVideo(media=media_source, caption=slide.caption)
-            if slide.kind == "video"
-            else InputMediaPhoto(media=media_source, caption=slide.caption)
+        if slide.kind == "video":
+            if not cached_file_id:
+                logger.info(
+                    "Uploading review video %s (%s bytes)",
+                    slide.path,
+                    os.path.getsize(slide.path),
+                )
+            media = InputMediaVideo(
+                media=media_source,
+                caption=slide.caption,
+                supports_streaming=True,
+            )
+            edit_timeout = _REVIEW_VIDEO_TIMEOUT
+        else:
+            media = InputMediaPhoto(media=media_source, caption=slide.caption)
+            edit_timeout = {}
+        msg = await query.edit_message_media(
+            media=media,
+            reply_markup=reply_markup,
+            **edit_timeout,
         )
-        msg = await query.edit_message_media(media=media, reply_markup=reply_markup)
         if not cached_file_id and hasattr(msg, "message_id"):
             cache_slide_file_id(context, slide, msg)
         context.user_data[f'review_index_{user_id}'] = index
