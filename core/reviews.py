@@ -16,7 +16,8 @@ class ReviewSlide:
     caption: str
 
 
-# The first slide is Ksenia's review. The photo lives at materials/reviews/ksenia_review.png.
+# Real reviews live in materials/reviews/. The files themselves are not in git:
+# ksenia_review.png, danya.png, malikafin.mp4.
 SLIDES: list[ReviewSlide] = [
     ReviewSlide(
         kind="photo",
@@ -29,21 +30,17 @@ SLIDES: list[ReviewSlide] = [
     ),
     ReviewSlide(
         kind="photo",
-        path="materials/free_lesson.png",
+        path="materials/reviews/danya.png",
         caption=(
-            "<b>Марк, 9 класс — ОГЭ на 5</b>\n\n"
-            "<i>«Занятия в маленькой группе — это топ. Не спрячешься за спинами, "
-            "говоришь каждый урок, и уровень растёт сам собой»</i> ⭐️"
+            "Даниил\n"
+            "- Подготовка к ЕГЭ\n"
+            "- Поступил в РУДН 🥇"
         ),
     ),
     ReviewSlide(
         kind="video",
-        path="animation_logo.mp4",
-        caption=(
-            "<b>Видеоотзыв: Кира, олимпиадница</b>\n\n"
-            "<i>«Призёр Высшей пробы по английскому. Отдельное спасибо за разборы "
-            "олимпиадных заданий и за то, что всегда на связи»</i> ⭐️"
-        ),
+        path="materials/reviews/malikafin.mp4",
+        caption="Малика\nОГЭ 67/68 за 4 месяца 🥇",
     ),
 ]
 
