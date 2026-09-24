@@ -6,12 +6,32 @@ import os
 WELCOME_VIDEO_PATH = "animation_logo.mp4"
 MAIN_MENU_IMAGE_PATH = "materials/main_page_compressed.jpg"
 MATERIALS_MENU_IMAGE_PATH = os.path.join("materials", "материалы_фото_compressed.jpg")
-# Filenames are exactly as supplied. "Standart" is not a typo.
+# The Standard file was named both ways. Prefer the latest spelling, then the earlier one.
 TARIFF_SCHEDULE_PHOTOS = {
-    "Стандарт": os.path.join("materials", "Standart_schedule.png"),
-    "Про": os.path.join("materials", "Pro_schedule.png"),
-    "VIP": os.path.join("materials", "VIP_schedule.png"),
+    "Стандарт": [
+        os.path.join("materials", "Stardart_schedule.png"),
+        os.path.join("materials", "Standart_schedule.png"),
+        "Stardart_schedule.png",
+        "Standart_schedule.png",
+    ],
+    "Про": [
+        os.path.join("materials", "Pro_schedule.png"),
+        "Pro_schedule.png",
+    ],
+    "VIP": [
+        os.path.join("materials", "VIP_schedule.png"),
+        "VIP_schedule.png",
+    ],
 }
+
+
+def tariff_schedule_photo(tariff: str) -> str:
+    """Return the first schedule image that is actually on disk."""
+    candidates = TARIFF_SCHEDULE_PHOTOS.get(tariff, [])
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return candidates[0] if candidates else ""
 PHRASES_COVER_PATH = os.path.join("materials", "Обложка_словарь.png")
 TOP25_COVER_PATH = os.path.join("materials", "Обложка_вуз.png")
 

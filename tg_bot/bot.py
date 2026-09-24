@@ -816,7 +816,7 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
         C.CB_TARIFF_VIP: "VIP",
     }.get(query.data, "Стандарт")
     context.user_data[f'chosen_tariff_{user_id}'] = tariff
-    photo_path = C.TARIFF_SCHEDULE_PHOTOS[tariff]
+    photo_path = C.tariff_schedule_photo(tariff)
     caption = T.tariff_schedule_caption(tariff)
     logger.info("Showing tariff schedule %s from %s", tariff, os.path.abspath(photo_path))
 
