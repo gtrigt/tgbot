@@ -12,7 +12,8 @@ _SCHEDULE_FILENAMES = {
     "Про": "Pro_schedule.png",
     "VIP": "VIP_schedule.png",
 }
-_PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+# constants.py lives in core/, the pictures live next to bot.py.
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def tariff_schedule_photo(tariff: str) -> str:
