@@ -6,32 +6,27 @@ import os
 WELCOME_VIDEO_PATH = "animation_logo.mp4"
 MAIN_MENU_IMAGE_PATH = "materials/main_page_compressed.jpg"
 MATERIALS_MENU_IMAGE_PATH = os.path.join("materials", "материалы_фото_compressed.jpg")
-# The Standard file was named both ways. Prefer the latest spelling, then the earlier one.
-TARIFF_SCHEDULE_PHOTOS = {
-    "Стандарт": [
-        os.path.join("materials", "Stardart_schedule.png"),
-        os.path.join("materials", "Standart_schedule.png"),
-        "Stardart_schedule.png",
-        "Standart_schedule.png",
-    ],
-    "Про": [
-        os.path.join("materials", "Pro_schedule.png"),
-        "Pro_schedule.png",
-    ],
-    "VIP": [
-        os.path.join("materials", "VIP_schedule.png"),
-        "VIP_schedule.png",
-    ],
+# Names match the files on the server: Standart_schedule.png, Pro_schedule.png, VIP_schedule.png.
+_SCHEDULE_FILENAMES = {
+    "Стандарт": "Standart_schedule.png",
+    "Про": "Pro_schedule.png",
+    "VIP": "VIP_schedule.png",
 }
+_PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
 def tariff_schedule_photo(tariff: str) -> str:
-    """Return the first schedule image that is actually on disk."""
-    candidates = TARIFF_SCHEDULE_PHOTOS.get(tariff, [])
+    """Find the schedule image next to the bot, not only in the current folder."""
+    name = _SCHEDULE_FILENAMES[tariff]
+    candidates = [
+        os.path.join(_PROJECT_ROOT, "materials", name),
+        os.path.join(_PROJECT_ROOT, name),
+        os.path.join(_PROJECT_ROOT, "materials", "reviews", name),
+    ]
     for path in candidates:
-        if os.path.exists(path):
+        if os.path.isfile(path):
             return path
-    return candidates[0] if candidates else ""
+    return candidates[0]
 PHRASES_COVER_PATH = os.path.join("materials", "Обложка_словарь.png")
 TOP25_COVER_PATH = os.path.join("materials", "Обложка_вуз.png")
 

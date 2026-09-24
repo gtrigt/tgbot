@@ -127,6 +127,8 @@ async def upsert_photo_menu(
             photo=cached_file_id,
             caption=caption,
             reply_markup=reply_markup,
+            read_timeout=120,
+            write_timeout=120,
         )
         context.user_data[key] = msg.message_id
         return msg.message_id
@@ -138,6 +140,8 @@ async def upsert_photo_menu(
                 photo=img_file,
                 caption=caption,
                 reply_markup=reply_markup,
+                read_timeout=120,
+                write_timeout=120,
             )
         context.user_data[key] = msg.message_id
         if msg.photo:
