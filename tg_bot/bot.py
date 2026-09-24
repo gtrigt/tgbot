@@ -942,7 +942,7 @@ async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         update,
         context,
         key=f'current_screen_{user_id}',
-        photo_path=C.EGE_REVIEW_PHOTO_PATH,
+        photo_path=C.MATERIALS_MENU_IMAGE_PATH,
         caption=T.materials_profile_menu(),
         reply_markup=InlineKeyboardMarkup(keyboard),
     )

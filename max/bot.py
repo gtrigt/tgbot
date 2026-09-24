@@ -513,7 +513,7 @@ def build_dispatcher() -> Dispatcher:
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            photo_path=C.EGE_REVIEW_PHOTO_PATH,
+            photo_path=C.MATERIALS_MENU_IMAGE_PATH,
             caption=T.materials_profile_menu(),
             keyboard=_profile_keyboard(C.CB_MATERIALS_EGE, C.CB_MATERIALS_OGE, C.CB_MATERIALS_OLYMP),
         )

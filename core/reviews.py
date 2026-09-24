@@ -6,8 +6,6 @@ drop the file into materials/reviews/ and append an entry here.
 
 from dataclasses import dataclass
 
-from core.constants import EGE_REVIEW_PHOTO_PATH
-
 REVIEWS_DIR = "materials/reviews"
 
 
@@ -33,7 +31,7 @@ SLIDES: list[ReviewSlide] = [
     ),
     ReviewSlide(
         kind="photo",
-        path=EGE_REVIEW_PHOTO_PATH,
+        path="materials/reviews/danya.png",
         caption=(
             "<b>Даниил</b>\n"
             "<i>- Подготовка к ЕГЭ\n"
