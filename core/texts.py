@@ -294,11 +294,15 @@ def tariff_standard_schedule() -> str:
     )
 
 
-def tariff_schedule_caption(tariff: str, manager_contact: str) -> str:
+def tariff_schedule_caption(tariff: str) -> str:
     """Schedule text for a chosen tariff. Pro and VIP copy has not arrived yet."""
     if tariff == "Стандарт":
         return tariff_standard_schedule()
-    return course_booking_thanks(manager_contact)
+    if tariff == "Про":
+        return "<b>Про</b>\n\nЭто тестовое сообщение. Текст тарифа ещё готовится."
+    if tariff == "VIP":
+        return "<b>VIP</b>\n\nЭто тестовое сообщение. Текст тарифа ещё готовится."
+    return tariff_standard_schedule()
 
 
 def course_booking_thanks(manager_contact: str) -> str:

@@ -769,18 +769,92 @@ async def hide_tariff_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await _swap_reply_markup(query, course_ege_keyboard(), course_ege_keyboard())
 
 
+def tariff_detail_keyboard() -> InlineKeyboardMarkup:
+    """Under the schedule: sign up, then back to the tariff list and home."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(C.BTN_TARIFF_SIGNUP, callback_data=C.CB_TARIFF_SIGNUP)],
+            [
+                InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_TARIFF_DETAIL_BACK),
+                InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+            ],
+        ]
+    )
+
+
+async def _send_ege_tariff_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the ЕГЭ text again with Стандарт / Про / VIP buttons."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    await clear_current_screen(update, context)
+    chat_id = update.effective_chat.id
+    try:
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=T.course_ege_page(),
+            reply_markup=tariff_choice_keyboard(custom_emoji=True),
+        )
+    except BadRequest as e:
+        logger.warning("ЕГЭ tariff list with custom emoji was rejected: %s", e)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=T.course_ege_page(for_max=True),
+            reply_markup=tariff_choice_keyboard(custom_emoji=False),
+        )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
 async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Thank the user for picking a tariff and notify the admin."""
+    """Show the tariff schedule. Signing up happens on the next button."""
+    query = update.callback_query
+    await safe_answer(query)
+
+    user_id = update.effective_user.id
+    tariff = {
+        C.CB_TARIFF_STANDARD: "Стандарт",
+        C.CB_TARIFF_PRO: "Про",
+        C.CB_TARIFF_VIP: "VIP",
+    }.get(query.data, "Стандарт")
+    context.user_data[f'chosen_tariff_{user_id}'] = tariff
+    photo_path = C.TARIFF_SCHEDULE_PHOTOS[tariff]
+    caption = T.tariff_schedule_caption(tariff)
+    logger.info("Showing tariff schedule %s from %s", tariff, os.path.abspath(photo_path))
+
+    await clear_current_screen(update, context)
+    try:
+        await upsert_photo_menu(
+            update,
+            context,
+            key=f'current_screen_{user_id}',
+            photo_path=photo_path,
+            caption=caption,
+            reply_markup=tariff_detail_keyboard(),
+        )
+    except Exception:
+        logger.exception("Could not send tariff schedule photo %s", photo_path)
+        msg = await context.bot.send_message(
+            chat_id=update.effective_chat.id,
+            text=caption,
+            reply_markup=tariff_detail_keyboard(),
+        )
+        context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def handle_tariff_detail_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Leave the schedule and return to Стандарт / Про / VIP."""
+    query = update.callback_query
+    await safe_answer(query)
+    await _send_ege_tariff_list(update, context)
+
+
+async def handle_tariff_signup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The schedule's sign-up button is what notifies the admin."""
     query = update.callback_query
     await safe_answer(query)
 
     user = update.effective_user
     user_id = user.id
-    tariff = {
-        C.CB_TARIFF_STANDARD: "Стандарт",
-        C.CB_TARIFF_PRO: "Про",
-        C.CB_TARIFF_VIP: "VIP",
-    }.get(query.data, "Не указан")
+    tariff = context.user_data.get(f'chosen_tariff_{user_id}', "Не указан")
     username = f"@{user.username}" if user.username else "Нет username"
     await notify_telegram_admin(
         context,
@@ -796,16 +870,14 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
     )
 
     await clear_current_screen(update, context)
-    await upsert_photo_menu(
-        update,
-        context,
-        key=f'current_screen_{user_id}',
-        photo_path=C.TARIFF_SCHEDULE_PHOTOS[tariff],
-        caption=T.tariff_schedule_caption(tariff, MANAGER_CONTACT),
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=T.course_booking_thanks(MANAGER_CONTACT),
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
         ),
     )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1433,6 +1505,8 @@ def main() -> None:
             pattern=f"^({C.CB_TARIFF_STANDARD}|{C.CB_TARIFF_PRO}|{C.CB_TARIFF_VIP})$",
         )
     )
+    application.add_handler(CallbackQueryHandler(handle_tariff_detail_back, pattern=f"^{C.CB_TARIFF_DETAIL_BACK}$"))
+    application.add_handler(CallbackQueryHandler(handle_tariff_signup, pattern=f"^{C.CB_TARIFF_SIGNUP}$"))
     application.add_handler(CallbackQueryHandler(show_about, pattern=f"^{C.CB_ABOUT}$"))
     application.add_handler(CallbackQueryHandler(show_free_consultation, pattern=f"^{C.CB_FREE_LESSON}$"))
     application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern=f"^{C.CB_BOOK_CONSULTATION}$"))

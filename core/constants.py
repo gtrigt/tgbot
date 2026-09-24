@@ -56,6 +56,8 @@ CB_TARIFF_STANDARD = "tariff_standard"
 CB_TARIFF_PRO = "tariff_pro"
 CB_TARIFF_VIP = "tariff_vip"
 CB_TARIFF_BACK = "tariff_back"
+CB_TARIFF_SIGNUP = "tariff_signup"
+CB_TARIFF_DETAIL_BACK = "tariff_detail_back"
 
 # Reviews carousel
 CB_REVIEW_PREV = "review_prev"
@@ -70,6 +72,7 @@ BTN_CHOOSE_TARIFF = "Выбрать тариф ⬅️"
 BTN_TARIFF_STANDARD = "Стандарт 🍏"
 BTN_TARIFF_PRO = "Про 🫐"
 BTN_TARIFF_VIP = "VIP 🎁"
+BTN_TARIFF_SIGNUP = "Записаться ✅"
 # Custom emoji icons on Стандарт / Про / VIP. Telegram draws this icon before the label.
 EMOJI_BTN_TARIFF_STANDARD = "5235745573990054257"
 EMOJI_BTN_TARIFF_PRO = "5237847848812298572"

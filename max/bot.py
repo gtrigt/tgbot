@@ -124,6 +124,17 @@ def _ege_keyboard() -> dict[str, Any]:
     )
 
 
+def _tariff_detail_keyboard() -> dict[str, Any]:
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_TARIFF_SIGNUP, C.CB_TARIFF_SIGNUP)
+        .callback(C.BTN_BACK, C.CB_TARIFF_DETAIL_BACK)
+        .callback(C.BTN_HOME, C.CB_HOME)
+        .adjust(1, 2)
+        .as_markup()
+    )
+
+
 def _tariff_choice_keyboard() -> dict[str, Any]:
     return (
         InlineKeyboardBuilder()
@@ -652,12 +663,31 @@ def build_dispatcher() -> Dispatcher:
             return
         await _swap_ege_keyboard(event.bot, user_id or chat_id, _ege_keyboard())
 
-    async def book_course(event, tariff: str) -> None:
+    async def show_tariff_detail(event, tariff: str) -> None:
+        """Schedule photo and text. The admin is notified only from «Записаться»."""
         bot = event.bot
         chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
         user_id = user_id or chat_id
+        _state(user_id)["chosen_tariff"] = tariff
+        await _clear_screen(bot, user_id)
+        await _send_photo(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            photo_path=C.TARIFF_SCHEDULE_PHOTOS[tariff],
+            caption=T.tariff_schedule_caption(tariff),
+            keyboard=_tariff_detail_keyboard(),
+        )
+
+    async def book_course(event) -> None:
+        bot = event.bot
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
+            return
+        user_id = user_id or chat_id
+        tariff = _state(user_id).get("chosen_tariff", "Не указан")
         if not MAX_ADMIN_ID:
             logger.warning("MAX_ADMIN_ID is empty, so the course booking was not sent to an admin")
         else:
@@ -678,26 +708,44 @@ def build_dispatcher() -> Dispatcher:
             except Exception:
                 logger.exception("Failed to notify MAX admin %s about a course booking", MAX_ADMIN_ID)
         await _clear_screen(bot, user_id)
-        await _send_photo(
+        await _send_text(
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            photo_path=C.TARIFF_SCHEDULE_PHOTOS[tariff],
-            caption=T.tariff_schedule_caption(tariff, MAX_MANAGER_CONTACT),
+            text=T.course_booking_thanks(MAX_MANAGER_CONTACT),
             keyboard=_home_keyboard(),
         )
 
     @dp.message_callback(CallbackData(C.CB_TARIFF_STANDARD))
     async def on_tariff_standard(event):
-        await book_course(event, "Стандарт")
+        await show_tariff_detail(event, "Стандарт")
 
     @dp.message_callback(CallbackData(C.CB_TARIFF_PRO))
     async def on_tariff_pro(event):
-        await book_course(event, "Про")
+        await show_tariff_detail(event, "Про")
 
     @dp.message_callback(CallbackData(C.CB_TARIFF_VIP))
     async def on_tariff_vip(event):
-        await book_course(event, "VIP")
+        await show_tariff_detail(event, "VIP")
+
+    @dp.message_callback(CallbackData(C.CB_TARIFF_DETAIL_BACK))
+    async def on_tariff_detail_back(event):
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
+            return
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
+        await _send_text(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.course_ege_page(for_max=True),
+            keyboard=_tariff_choice_keyboard(),
+        )
+
+    @dp.message_callback(CallbackData(C.CB_TARIFF_SIGNUP))
+    async def on_tariff_signup(event):
+        await book_course(event)
 
     @dp.message_callback(CallbackData(C.CB_COURSE))
     async def on_course(event):
