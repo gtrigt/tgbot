@@ -28,6 +28,34 @@ def tariff_schedule_photo(tariff: str) -> str:
         if os.path.isfile(path):
             return path
     return candidates[0]
+
+
+def tariff_schedule_jpeg(tariff: str) -> tuple[str, bytes | None]:
+    """Shrink the schedule PNG so Telegram accepts it as a photo.
+
+    A raw screenshot is often rejected: width + height must stay under 10000,
+    otherwise the bot falls back to a text message with no picture.
+    """
+    path = tariff_schedule_photo(tariff)
+    if not os.path.isfile(path):
+        return path, None
+    import io
+
+    from PIL import Image
+
+    with Image.open(path) as img:
+        img = img.convert("RGB")
+        width, height = img.size
+        limit = 9000
+        if width + height > limit:
+            scale = limit / (width + height)
+            img = img.resize(
+                (max(1, int(width * scale)), max(1, int(height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        buffer = io.BytesIO()
+        img.save(buffer, format="JPEG", quality=85)
+        return path, buffer.getvalue()
 PHRASES_COVER_PATH = os.path.join("materials", "Обложка_словарь.png")
 TOP25_COVER_PATH = os.path.join("materials", "Обложка_вуз.png")
 

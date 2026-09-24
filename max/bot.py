@@ -672,14 +672,26 @@ def build_dispatcher() -> Dispatcher:
         user_id = user_id or chat_id
         _state(user_id)["chosen_tariff"] = tariff
         await _clear_screen(bot, user_id)
-        await _send_photo(
-            bot,
+        photo_path, photo_bytes = C.tariff_schedule_jpeg(tariff)
+        caption = T.tariff_schedule_caption(tariff)
+        keyboard = _tariff_detail_keyboard()
+        attachment = None
+        if photo_bytes:
+            try:
+                attachment = await bot.upload_image(
+                    buffer=photo_bytes,
+                    filename=os.path.basename(photo_path) + ".jpg",
+                )
+            except Exception:
+                logger.exception("Failed to upload schedule photo %s", photo_path)
+        response = await bot.send_message(
             chat_id=chat_id,
-            user_id=user_id,
-            photo_path=C.tariff_schedule_photo(tariff),
-            caption=T.tariff_schedule_caption(tariff),
-            keyboard=_tariff_detail_keyboard(),
+            text=caption,
+            attachments=[attachment] if attachment else None,
+            keyboard=keyboard,
+            format=HTML,
         )
+        _remember_screen(user_id, response)
 
     async def book_course(event) -> None:
         bot = event.bot

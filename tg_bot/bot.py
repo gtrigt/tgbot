@@ -820,28 +820,37 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
         C.CB_TARIFF_VIP: "VIP",
     }.get(query.data, "Стандарт")
     context.user_data[f'chosen_tariff_{user_id}'] = tariff
-    photo_path = C.tariff_schedule_photo(tariff)
+    photo_path, photo_bytes = C.tariff_schedule_jpeg(tariff)
     caption = T.tariff_schedule_caption(tariff)
-    logger.info("Showing tariff schedule %s from %s", tariff, os.path.abspath(photo_path))
+    logger.info(
+        "Showing tariff schedule %s from %s (%s bytes prepared)",
+        tariff,
+        photo_path,
+        len(photo_bytes) if photo_bytes else 0,
+    )
 
     await clear_current_screen(update, context)
+    keyboard = tariff_detail_keyboard()
+    chat_id = update.effective_chat.id
     try:
-        await upsert_photo_menu(
-            update,
-            context,
-            key=f'current_screen_{user_id}',
-            photo_path=photo_path,
+        if not photo_bytes:
+            raise FileNotFoundError(photo_path)
+        msg = await context.bot.send_photo(
+            chat_id=chat_id,
+            photo=InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg"),
             caption=caption,
-            reply_markup=tariff_detail_keyboard(),
+            reply_markup=keyboard,
+            read_timeout=120,
+            write_timeout=120,
         )
     except Exception:
         logger.exception("Could not send tariff schedule photo %s", photo_path)
         msg = await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            chat_id=chat_id,
             text=caption,
-            reply_markup=tariff_detail_keyboard(),
+            reply_markup=keyboard,
         )
-        context.user_data[f'current_screen_{user_id}'] = msg.message_id
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def handle_tariff_detail_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
