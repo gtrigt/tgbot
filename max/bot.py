@@ -509,11 +509,12 @@ def build_dispatcher() -> Dispatcher:
 
     async def show_materials(bot: Bot, chat_id: int, user_id: int) -> None:
         await _clear_screen(bot, user_id)
-        await _send_text(
+        await _send_photo(
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            text=T.materials_profile_menu(),
+            photo_path=C.EGE_REVIEW_PHOTO_PATH,
+            caption=T.materials_profile_menu(),
             keyboard=_profile_keyboard(C.CB_MATERIALS_EGE, C.CB_MATERIALS_OGE, C.CB_MATERIALS_OLYMP),
         )
 

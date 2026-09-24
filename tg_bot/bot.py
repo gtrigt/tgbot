@@ -145,7 +145,11 @@ async def upsert_photo_menu(
         return msg.message_id
 
     logger.error(f"Menu image NOT FOUND: {photo_path}")
-    msg = await update.effective_message.reply_text(caption, reply_markup=reply_markup)
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=caption,
+        reply_markup=reply_markup,
+    )
     context.user_data[key] = msg.message_id
     return msg.message_id
 
@@ -934,11 +938,14 @@ async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
     ]
 
-    msg = await query.message.reply_text(
-        T.materials_profile_menu(),
+    await upsert_photo_menu(
+        update,
+        context,
+        key=f'current_screen_{user_id}',
+        photo_path=C.EGE_REVIEW_PHOTO_PATH,
+        caption=T.materials_profile_menu(),
         reply_markup=InlineKeyboardMarkup(keyboard),
     )
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def show_materials_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

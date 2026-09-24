@@ -6,6 +6,8 @@ import os
 WELCOME_VIDEO_PATH = "animation_logo.mp4"
 MAIN_MENU_IMAGE_PATH = "materials/main_page_compressed.jpg"
 MATERIALS_MENU_IMAGE_PATH = os.path.join("materials", "материалы_фото_compressed.jpg")
+# Same photo as the EGE review slide (Даниил). Also shown on the materials profile screen.
+EGE_REVIEW_PHOTO_PATH = os.path.join("materials", "reviews", "danya.png")
 PHRASES_COVER_PATH = os.path.join("materials", "Обложка_словарь.png")
 TOP25_COVER_PATH = os.path.join("materials", "Обложка_вуз.png")
 
