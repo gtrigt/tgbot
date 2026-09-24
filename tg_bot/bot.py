@@ -796,14 +796,16 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
     )
 
     await clear_current_screen(update, context)
-    msg = await context.bot.send_message(
-        chat_id=update.effective_chat.id,
-        text=T.course_booking_thanks(MANAGER_CONTACT),
+    await upsert_photo_menu(
+        update,
+        context,
+        key=f'current_screen_{user_id}',
+        photo_path=C.TARIFF_SCHEDULE_PHOTOS[tariff],
+        caption=T.tariff_schedule_caption(tariff, MANAGER_CONTACT),
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
         ),
     )
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

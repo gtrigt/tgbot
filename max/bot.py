@@ -678,11 +678,12 @@ def build_dispatcher() -> Dispatcher:
             except Exception:
                 logger.exception("Failed to notify MAX admin %s about a course booking", MAX_ADMIN_ID)
         await _clear_screen(bot, user_id)
-        await _send_text(
+        await _send_photo(
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            text=T.course_booking_thanks(MAX_MANAGER_CONTACT),
+            photo_path=C.TARIFF_SCHEDULE_PHOTOS[tariff],
+            caption=T.tariff_schedule_caption(tariff, MAX_MANAGER_CONTACT),
             keyboard=_home_keyboard(),
         )
 

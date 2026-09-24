@@ -279,6 +279,28 @@ def booking_thanks(manager_contact: str) -> str:
     )
 
 
+def tariff_standard_schedule() -> str:
+    return (
+        "Вот твое расписание, по которому будут планироваться занятия. "
+        "На тарифе Стандарт у тебя будет проходить 3 занятия каждую неделю:\n\n"
+        "Лекция - запись занятия, после которого ты можешь задать все возникшие вопросы "
+        "преподавателю в ЛС. Важно, чтобы вы изучили всю информацию по занятию до начала Regulars\n\n"
+        "Regulars - наши уроки, которые проходят напрямую с преподавателем в Zoom. "
+        "Там мы общаемся и погружаемся в английский язык по комфортным материалам "
+        "и с нашими лучшими преподавателями!\n\n"
+        "Более того, после записи вы получаете доступ к личному кабинету, где можно найти "
+        "тонну интересных материалов, домашнее задание, расписание и так далее!\n"
+        "Понятно дело, что все это будет дублироваться в телеграмм-группе)"
+    )
+
+
+def tariff_schedule_caption(tariff: str, manager_contact: str) -> str:
+    """Schedule text for a chosen tariff. Pro and VIP copy has not arrived yet."""
+    if tariff == "Стандарт":
+        return tariff_standard_schedule()
+    return course_booking_thanks(manager_contact)
+
+
 def course_booking_thanks(manager_contact: str) -> str:
     return (
         "Благодарим за запись на курс 🌟\n"

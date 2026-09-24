@@ -6,6 +6,12 @@ import os
 WELCOME_VIDEO_PATH = "animation_logo.mp4"
 MAIN_MENU_IMAGE_PATH = "materials/main_page_compressed.jpg"
 MATERIALS_MENU_IMAGE_PATH = os.path.join("materials", "материалы_фото_compressed.jpg")
+# Filenames are exactly as supplied. "Standart" is not a typo.
+TARIFF_SCHEDULE_PHOTOS = {
+    "Стандарт": os.path.join("materials", "Standart_schedule.png"),
+    "Про": os.path.join("materials", "Pro_schedule.png"),
+    "VIP": os.path.join("materials", "VIP_schedule.png"),
+}
 PHRASES_COVER_PATH = os.path.join("materials", "Обложка_словарь.png")
 TOP25_COVER_PATH = os.path.join("materials", "Обложка_вуз.png")
 
