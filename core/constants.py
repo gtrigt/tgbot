@@ -4,7 +4,7 @@ import os
 
 # Media paths (relative to project root)
 WELCOME_VIDEO_PATH = "animation_logo.mp4"
-MAIN_MENU_IMAGE_PATH = "materials/main_page_compressed.jpg"
+MAIN_MENU_IMAGE_PATH = os.path.join("materials", "Ushool.png")
 MATERIALS_MENU_IMAGE_PATH = os.path.join("materials", "материалы_фото_compressed.jpg")
 # Names match the files on the server: Standart_schedule.png, Pro_schedule.png, VIP_schedule.png.
 _SCHEDULE_FILENAMES = {
@@ -12,8 +12,23 @@ _SCHEDULE_FILENAMES = {
     "Про": "Pro_schedule.png",
     "VIP": "VIP_schedule.png",
 }
+# Screen photos. Filenames match the files on the server.
+PHOTO_MAIN_MENU = "Ushool.png"
+PHOTO_CONSULTATION = "freelesson.png"
+PHOTO_ABOUT = "boutus.png"
+PHOTO_LESSONS = "lessons.png"
+PHOTO_COURSE = "zapis.png"
+
 # constants.py lives in core/, the pictures live next to bot.py.
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def screen_photo(filename: str) -> str:
+    return _find_project_file(
+        os.path.join("materials", filename),
+        os.path.join("Materials", filename),
+        filename,
+    )
 
 
 def _find_project_file(*relative_paths: str) -> str:

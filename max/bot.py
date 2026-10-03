@@ -349,16 +349,27 @@ async def _send_photo(
     keyboard: dict[str, Any] | None = None,
     track: bool = True,
 ):
-    return await _send_media(
-        bot,
+    path, photo_bytes = C.prepare_photo_jpeg(photo_path)
+    attachment = None
+    if photo_bytes:
+        try:
+            attachment = await bot.upload_image(
+                buffer=photo_bytes,
+                filename=os.path.basename(path) + ".jpg",
+            )
+        except Exception:
+            logger.exception("Failed to upload photo %s", path)
+    response = await bot.send_message(
         chat_id=chat_id,
-        user_id=user_id,
-        path=photo_path,
-        kind="image",
-        caption=caption,
+        user_id=None if chat_id is not None else user_id,
+        text=caption,
+        attachments=[attachment] if attachment else None,
         keyboard=keyboard,
-        track=track,
+        format=HTML,
     )
+    if track:
+        _remember_screen(user_id if user_id is not None else chat_id, response)
+    return response
 
 
 async def _send_video(
@@ -391,7 +402,7 @@ async def show_main_menu(bot: Bot, *, chat_id: int, user_id: int) -> None:
         bot,
         chat_id=chat_id,
         user_id=user_id,
-        photo_path=C.MAIN_MENU_IMAGE_PATH,
+        photo_path=C.screen_photo(C.PHOTO_MAIN_MENU),
         caption=T.main_menu(_first_name_from_id(user_id)),
         keyboard=_main_menu_keyboard(),
     )
@@ -479,7 +490,14 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1, 1, 1)
             .as_markup()
         )
-        await _send_text(bot, chat_id=chat_id, user_id=user_id, text=T.lessons_page(), keyboard=kb)
+        await _send_photo(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            photo_path=C.screen_photo(C.PHOTO_LESSONS),
+            caption=T.lessons_page(),
+            keyboard=kb,
+        )
 
     async def show_free_lesson(bot: Bot, chat_id: int, user_id: int) -> None:
         await _clear_screen(bot, user_id)
@@ -493,15 +511,23 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1, 1)
             .as_markup()
         )
-        await _send_text(bot, chat_id=chat_id, user_id=user_id, text=T.free_consultation_page(), keyboard=kb)
-
-    async def show_course_menu(bot: Bot, chat_id: int, user_id: int) -> None:
-        await _clear_screen(bot, user_id)
-        await _send_text(
+        await _send_photo(
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            text=T.course_menu(),
+            photo_path=C.screen_photo(C.PHOTO_CONSULTATION),
+            caption=T.free_consultation_page(),
+            keyboard=kb,
+        )
+
+    async def show_course_menu(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
+        await _send_photo(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            photo_path=C.screen_photo(C.PHOTO_COURSE),
+            caption=T.course_menu(),
             keyboard=_profile_keyboard(C.CB_COURSE_EGE, C.CB_COURSE_OGE, C.CB_COURSE_OLYMP),
         )
 
@@ -832,7 +858,14 @@ def build_dispatcher() -> Dispatcher:
             .adjust(1, 1)
             .as_markup()
         )
-        await _send_text(event.bot, chat_id=chat_id, user_id=user_id, text=T.about_page(), keyboard=kb)
+        await _send_photo(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            photo_path=C.screen_photo(C.PHOTO_ABOUT),
+            caption=T.about_page(),
+            keyboard=kb,
+        )
 
     @dp.message_callback(CallbackData(C.CB_ASK_QUESTION))
     async def on_ask_question(event):

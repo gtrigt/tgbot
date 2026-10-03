@@ -71,13 +71,75 @@ async def safe_delete_message(bot, chat_id: int, message_id: int | None) -> None
 async def clear_current_screen(update: Update, context: ContextTypes.DEFAULT_TYPE, keep_message_id: int | None = None) -> None:
     """Delete current screen message unless it should be kept."""
     user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+    extra_id = context.user_data.pop(f'screen_extra_{user_id}', None)
+    if extra_id and extra_id != keep_message_id:
+        await safe_delete_message(context.bot, chat_id, extra_id)
     current_id = context.user_data.get(f'current_screen_{user_id}')
     if current_id and current_id != keep_message_id:
-        await safe_delete_message(context.bot, update.effective_chat.id, current_id)
+        await safe_delete_message(context.bot, chat_id, current_id)
     if keep_message_id:
         context.user_data[f'current_screen_{user_id}'] = keep_message_id
     else:
         context.user_data.pop(f'current_screen_{user_id}', None)
+
+
+async def send_screen_photo(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    filename: str,
+    caption: str,
+    reply_markup: InlineKeyboardMarkup,
+) -> None:
+    """Attach a materials PNG to the current screen. Long texts go under the photo."""
+    import re
+
+    user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+    photo_path, photo_bytes = C.prepare_photo_jpeg(C.screen_photo(filename))
+    logger.info(
+        "Sending screen photo %s from %s (%s bytes prepared)",
+        filename,
+        photo_path,
+        len(photo_bytes) if photo_bytes else 0,
+    )
+    try:
+        if not photo_bytes:
+            raise FileNotFoundError(photo_path)
+        plain = re.sub(r"<[^>]+>", "", caption)
+        photo = InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg")
+        if len(plain) <= 1024:
+            msg = await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=photo,
+                caption=caption,
+                reply_markup=reply_markup,
+                read_timeout=120,
+                write_timeout=120,
+            )
+            context.user_data[f'current_screen_{user_id}'] = msg.message_id
+            return
+        extra = await context.bot.send_photo(
+            chat_id=chat_id,
+            photo=photo,
+            read_timeout=120,
+            write_timeout=120,
+        )
+        context.user_data[f'screen_extra_{user_id}'] = extra.message_id
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=caption,
+            reply_markup=reply_markup,
+        )
+        context.user_data[f'current_screen_{user_id}'] = msg.message_id
+    except Exception:
+        logger.exception("Could not send screen photo %s", photo_path)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=caption,
+            reply_markup=reply_markup,
+        )
+        context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 async def send_new_screen_text(
     update: Update,
@@ -175,9 +237,6 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
         [InlineKeyboardButton(C.BTN_ABOUT, callback_data=C.CB_ABOUT)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    chat_id = update.effective_chat.id
-    bot = context.bot
     user_id = update.effective_user.id
     
     # Delete current screen if navigating from callback (keep chat clean)
@@ -186,66 +245,13 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
         await clear_current_screen(update, context)
 
     context.user_data.pop(f'consult_origin_{user_id}', None)
-    
-    # OPTIMIZED: Check preloaded file_id first, then cached
-    cached_file_id = PRELOADED_FILES.get('main_menu') or context.bot_data.get(f"file_id:{MAIN_MENU_IMAGE_PATH}")
-    
-    try:
-        sent_msg = None
-        if cached_file_id:
-            # Use cached file_id (INSTANT! < 0.5s)
-            if from_callback:
-                sent_msg = await bot.send_photo(
-                    chat_id=chat_id,
-                    photo=cached_file_id,
-                    caption=message_text,
-                    reply_markup=reply_markup
-                )
-            else:
-                sent_msg = await update.message.reply_photo(
-                    photo=cached_file_id,
-                    caption=message_text,
-                    reply_markup=reply_markup
-                )
-        elif os.path.exists(MAIN_MENU_IMAGE_PATH):
-            # First time - upload photo and cache file_id
-            logger.info(f"Uploading main menu photo for first time: {MAIN_MENU_IMAGE_PATH}")
-            with open(MAIN_MENU_IMAGE_PATH, "rb") as img_file:
-                if from_callback:
-                    sent_msg = await bot.send_photo(
-                        chat_id=chat_id,
-                        photo=img_file,
-                        caption=message_text,
-                        reply_markup=reply_markup
-                    )
-                else:
-                    sent_msg = await update.message.reply_photo(
-                        photo=img_file,
-                        caption=message_text,
-                        reply_markup=reply_markup
-                    )
-            # Cache the file_id for instant future use
-            if sent_msg and sent_msg.photo:
-                context.bot_data[f"file_id:{MAIN_MENU_IMAGE_PATH}"] = sent_msg.photo[-1].file_id
-                logger.info(f"Cached file_id for {MAIN_MENU_IMAGE_PATH}")
-        else:
-            # Fallback to text if photo not found
-            logger.warning(f"Main menu photo not found: {MAIN_MENU_IMAGE_PATH}")
-            if from_callback:
-                sent_msg = await bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup)
-            else:
-                sent_msg = await update.message.reply_text(message_text, reply_markup=reply_markup)
-        
-        # Save the main menu message to current screen
-        if sent_msg:
-            context.user_data[f'current_screen_{user_id}'] = sent_msg.message_id
-    except Exception as e:
-        logger.error(f"Error sending main menu: {e}", exc_info=True)
-        # Emergency fallback to text
-        if from_callback:
-            await bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup)
-        else:
-            await update.message.reply_text(message_text, reply_markup=reply_markup)
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_MAIN_MENU,
+        message_text,
+        reply_markup,
+    )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -673,8 +679,13 @@ async def show_course_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
     ]
 
-    msg = await query.message.reply_text(T.course_menu(), reply_markup=InlineKeyboardMarkup(keyboard))
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_COURSE,
+        T.course_menu(),
+        InlineKeyboardMarkup(keyboard),
+    )
 
 
 async def show_stub(
@@ -946,32 +957,19 @@ async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     user_id = update.effective_user.id
     remember_section(context, user_id, C.CB_LESSONS)
     remember_schedule_origin(context, user_id, C.CB_LESSONS)
-    
-    message_text = (
-        "<b>Наши уроки создаются с упором на лучший результат 🚀</b>\n\n"
-        "Забудь про нудные занятия, ощущение неэффективности и скуку. "
-        "<i>Ты привык к тому, что подготовка к экзаменам - это лишь нарешивание заданий,</i> "
-        "но в <b><i>USCHOOL</i></b> мы:\n\n"
-        "- проводим интерактивные занятия, где каждый имеет шанс проявить себя  🙌🏻\n\n"
-        "- готовим интересные материалы по которым НЕ скучно заниматься 📝\n\n"
-        "- предоставляем доступ к авторской теории, составленной до мельчайших подробностей 📚\n\n"
-        "- 24/7 отвечаем на твои вопросы и помогаем наверстать и лучше понять темы 🧑‍🏫\n\n"
-        "<b>Кстати, это все мы показываем и рассказываем на бесплатной консультации </b>👇"
-    )
-    
-    # Create keyboard with buttons
     keyboard = [
         [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
         [InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)],
         [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
         [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send message and save to current screen
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    logger.info("✅ Lessons page sent")
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_LESSONS,
+        T.lessons_page(),
+        InlineKeyboardMarkup(keyboard),
+    )
 
 
 async def show_free_consultation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -984,31 +982,18 @@ async def show_free_consultation(update: Update, context: ContextTypes.DEFAULT_T
     
     user_id = update.effective_user.id
     back_callback = context.user_data.get(f'consult_origin_{user_id}', C.CB_HOME)
-    
-    message_text = (
-        "<b>Сколько стоят занятия? Как записаться? В какое время и как часто проходят уроки?</b>\n\n"
-        "Мы понимаем - <i>у вас много вопросов</i>. Специально для этого у нас доступна <b>бесплатная консультация</b>, где:\n\n"
-        "<i>→ мы пообщаемся в дружеской атмосфере и обсудим все ваши вопросы 🤔\n\n"
-        "→ порешаем интересные задания и оценим ваш уровень 😉\n\n"
-        "→ расскажем о всех плюшках и бонусах 🌟\n\n"
-        "→ распределим в группу с нашими самыми лучшими учениками 🥇</i>\n\n"
-        "И, еще раз, мы с тобой ради результата, не денег\n"
-        "Никаких продаж, помни это!\n\n"
-        "<b>Выбирай свободное время 👇</b>"
-    )
-    
-    # Create keyboard with time selection buttons (placeholder for now)
     keyboard = [
         [InlineKeyboardButton("Выбрать время ✏️", callback_data=C.CB_BOOK_CONSULTATION)],
         [InlineKeyboardButton(C.BTN_BACK, callback_data=back_callback)],
         [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send message and save to current screen
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    logger.info("✅ Free consultation page sent")
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_CONSULTATION,
+        T.free_consultation_page(),
+        InlineKeyboardMarkup(keyboard),
+    )
 
 
 async def show_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1021,33 +1006,17 @@ async def show_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     
     user_id = update.effective_user.id
     remember_section(context, user_id, C.CB_ABOUT)
-    
-    message_text = (
-        "<b>НЕ ОЧЕРЕДНАЯ ОНЛАЙН-ШКОЛА</b> ❌\n\n"
-        "Об этом трубит каждый, кому не лень, но мы не будем говорить, мы покажем:\n\n"
-        "- никаких групп по 50 человек, <i>мы фокусируемся на результате</i>, поэтому в самом начале нашего пути вы проходите <b>тестирование</b>, после которого мы определяем вас в <i>персональную группу от 3 до 7 человек под ваш уровень!</i> 🏠\n\n"
-        "- у нас нет <i>неопытных кураторов и долгих ответов в течение нескольких дней</i>. Для разбора вашего вопроса с вами <b>ЛИЧНО</b> связывается учитель и, основываясь на ваших знаниях, объясняет темы, с которыми у вас возникают трудности 🧑‍🏫\n\n"
-        "- вы не стоите на месте и <b>САМИ</b> видите прогресс. Каждый месяц вы имеете право написать тест и перейти на уровень выше в <i>более сильную группу</i> 😉\n\n"
-        "<b>Как проходят наши занятия? 😲</b>\n\n"
-        "Мы работаем онлайн, в группах от <b>3 до 7 человек</b>. Группы формируем по уровню - можешь прийти как с А1, так и с В1📚\n\n"
-        "Занятие длится 1-1.5 часа и проходит на интерактивной доске — мы создаем материалы так, чтобы <b>максимально разнообразить процесс обучения</b> 😇\n\n"
-        "После каждого занятия вы получаете <b>конспект</b>, а также <b>домашнее задание</b>, специально подготовленное под ваши нужды 📝\n\n"
-        "<b>БОЛЕЕ ТОГО</b> 👇\n\n"
-        "Мы практикуем все части экзамена. Но не по шаблону <i>\"сегодня аудирование, завтра чтение\"</i>. Мы смотрим, где у тебя проблемы, и фокусируемся на них. Если западает грамматика — больше времени на неё. Если writing — разбираем структуру и типичные ошибки 📝\n\n"
-        "Раз в месяц проводим <i>memory training</i> - отдельное занятие, где учим запоминать слова и конструкции быстрее. Мнемоника, техники повторения, всё что работает. Потому что мы понимаем, что учить по 50 слов в неделю - это <b>ад</b>, если делать это в лоб 😔"
-    )
-    
-    # Create keyboard with buttons
     keyboard = [
         [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
         [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send message and save to current screen
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    logger.info("✅ About page sent")
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_ABOUT,
+        T.about_page(),
+        InlineKeyboardMarkup(keyboard),
+    )
 
 
 async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
