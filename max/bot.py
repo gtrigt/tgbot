@@ -522,12 +522,11 @@ def build_dispatcher() -> Dispatcher:
 
     async def show_course_menu(bot: Bot, chat_id: int, user_id: int) -> None:
         await _clear_screen(bot, user_id)
-        await _send_photo(
+        await _send_text(
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            photo_path=C.screen_photo(C.PHOTO_COURSE),
-            caption=T.course_menu(),
+            text=T.course_menu(),
             keyboard=_profile_keyboard(C.CB_COURSE_EGE, C.CB_COURSE_OGE, C.CB_COURSE_OLYMP),
         )
 
@@ -536,11 +535,12 @@ def build_dispatcher() -> Dispatcher:
         _remember_section(user_id, C.CB_COURSE_EGE)
         _remember_schedule_origin(user_id, C.CB_COURSE_EGE)
         await _typing(bot, chat_id)
-        await _send_text(
+        await _send_photo(
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            text=T.course_ege_page(for_max=True),
+            photo_path=C.screen_photo(C.PHOTO_COURSE),
+            caption=T.course_ege_page(for_max=True),
             keyboard=_ege_keyboard(),
         )
 
@@ -795,11 +795,12 @@ def build_dispatcher() -> Dispatcher:
             return
         user_id = user_id or chat_id
         await _clear_screen(event.bot, user_id)
-        await _send_text(
+        await _send_photo(
             event.bot,
             chat_id=chat_id,
             user_id=user_id,
-            text=T.course_ege_page(for_max=True),
+            photo_path=C.screen_photo(C.PHOTO_COURSE),
+            caption=T.course_ege_page(for_max=True),
             keyboard=_tariff_choice_keyboard(),
         )
 
