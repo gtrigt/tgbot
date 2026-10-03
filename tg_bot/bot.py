@@ -747,17 +747,41 @@ async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     user_id = update.effective_user.id
     back = context.user_data.get(f'schedule_origin_{user_id}', C.CB_LESSONS)
     remember_section(context, user_id, C.CB_SCHEDULE)
-    keyboard = [
-        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+    keyboard = InlineKeyboardMarkup(
         [
-            InlineKeyboardButton(C.BTN_BACK, callback_data=back),
-            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
-        ],
-    ]
-    msg = await query.message.reply_text(
-        T.schedule_page(),
-        reply_markup=InlineKeyboardMarkup(keyboard),
+            [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+            [
+                InlineKeyboardButton(C.BTN_BACK, callback_data=back),
+                InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+            ],
+        ]
     )
+    caption = T.schedule_page()
+    photo_path, photo_bytes = C.prepare_photo_jpeg(C.general_schedule_photo())
+    logger.info(
+        "Showing general schedule from %s (%s bytes prepared)",
+        photo_path,
+        len(photo_bytes) if photo_bytes else 0,
+    )
+    chat_id = update.effective_chat.id
+    try:
+        if not photo_bytes:
+            raise FileNotFoundError(photo_path)
+        msg = await context.bot.send_photo(
+            chat_id=chat_id,
+            photo=InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg"),
+            caption=caption,
+            reply_markup=keyboard,
+            read_timeout=120,
+            write_timeout=120,
+        )
+    except Exception:
+        logger.exception("Could not send general schedule photo %s", photo_path)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=caption,
+            reply_markup=keyboard,
+        )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 

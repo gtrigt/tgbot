@@ -16,27 +16,39 @@ _SCHEDULE_FILENAMES = {
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def tariff_schedule_photo(tariff: str) -> str:
-    """Find the schedule image next to the bot, not only in the current folder."""
-    name = _SCHEDULE_FILENAMES[tariff]
-    candidates = [
-        os.path.join(_PROJECT_ROOT, "materials", name),
-        os.path.join(_PROJECT_ROOT, name),
-        os.path.join(_PROJECT_ROOT, "materials", "reviews", name),
-    ]
+def _find_project_file(*relative_paths: str) -> str:
+    """Return the first existing path next to the bot, otherwise the first candidate."""
+    candidates = [os.path.join(_PROJECT_ROOT, relative) for relative in relative_paths]
     for path in candidates:
         if os.path.isfile(path):
             return path
     return candidates[0]
 
 
-def tariff_schedule_jpeg(tariff: str) -> tuple[str, bytes | None]:
-    """Shrink the schedule PNG so Telegram accepts it as a photo.
+def tariff_schedule_photo(tariff: str) -> str:
+    """Find the schedule image next to the bot, not only in the current folder."""
+    name = _SCHEDULE_FILENAMES[tariff]
+    return _find_project_file(
+        os.path.join("materials", name),
+        name,
+        os.path.join("materials", "reviews", name),
+    )
+
+
+def general_schedule_photo() -> str:
+    return _find_project_file(
+        os.path.join("materials", "General.png"),
+        os.path.join("Materials", "General.png"),
+        "General.png",
+    )
+
+
+def prepare_photo_jpeg(path: str) -> tuple[str, bytes | None]:
+    """Shrink a PNG so Telegram accepts it as a photo.
 
     A raw screenshot is often rejected: width + height must stay under 10000,
     otherwise the bot falls back to a text message with no picture.
     """
-    path = tariff_schedule_photo(tariff)
     if not os.path.isfile(path):
         return path, None
     import io
@@ -56,6 +68,10 @@ def tariff_schedule_jpeg(tariff: str) -> tuple[str, bytes | None]:
         buffer = io.BytesIO()
         img.save(buffer, format="JPEG", quality=85)
         return path, buffer.getvalue()
+
+
+def tariff_schedule_jpeg(tariff: str) -> tuple[str, bytes | None]:
+    return prepare_photo_jpeg(tariff_schedule_photo(tariff))
 PHRASES_COVER_PATH = os.path.join("materials", "Обложка_словарь.png")
 TOP25_COVER_PATH = os.path.join("materials", "Обложка_вуз.png")
 

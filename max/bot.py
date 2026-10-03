@@ -650,13 +650,26 @@ def build_dispatcher() -> Dispatcher:
         _remember_section(user_id, C.CB_SCHEDULE)
         await _clear_screen(event.bot, user_id)
         await _typing(event.bot, chat_id)
-        await _send_text(
-            event.bot,
+        caption = T.schedule_page(for_max=True)
+        keyboard = _stub_keyboard(back)
+        photo_path, photo_bytes = C.prepare_photo_jpeg(C.general_schedule_photo())
+        attachment = None
+        if photo_bytes:
+            try:
+                attachment = await event.bot.upload_image(
+                    buffer=photo_bytes,
+                    filename=os.path.basename(photo_path) + ".jpg",
+                )
+            except Exception:
+                logger.exception("Failed to upload general schedule photo %s", photo_path)
+        response = await event.bot.send_message(
             chat_id=chat_id,
-            user_id=user_id,
-            text=T.schedule_page(for_max=True),
-            keyboard=_stub_keyboard(back),
+            text=caption,
+            attachments=[attachment] if attachment else None,
+            keyboard=keyboard,
+            format=HTML,
         )
+        _remember_screen(user_id, response)
 
     @dp.message_callback(CallbackData(C.CB_CHOOSE_TARIFF))
     async def on_choose_tariff(event):
