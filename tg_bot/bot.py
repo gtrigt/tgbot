@@ -738,9 +738,27 @@ async def show_course_olymp(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await safe_answer(query)
+
+    await reset_screens(update, context)
+    await show_typing(update, context)
+
     user_id = update.effective_user.id
     back = context.user_data.get(f'schedule_origin_{user_id}', C.CB_LESSONS)
-    await show_stub(update, context, "Расписание занятий", back)
+    remember_section(context, user_id, C.CB_SCHEDULE)
+    keyboard = [
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [
+            InlineKeyboardButton(C.BTN_BACK, callback_data=back),
+            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+        ],
+    ]
+    msg = await query.message.reply_text(
+        T.schedule_page(),
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def _swap_reply_markup(query, reply_markup: InlineKeyboardMarkup, fallback: InlineKeyboardMarkup) -> None:

@@ -642,12 +642,21 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.message_callback(CallbackData(C.CB_SCHEDULE))
     async def on_schedule(event):
-        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        chat_id, user_id = await _ack(event)
         if chat_id is None:
             return
         user_id = user_id or chat_id
         back = _state(user_id).get("schedule_origin", C.CB_LESSONS)
-        await show_stub(event.bot, chat_id, user_id, "Расписание занятий", back)
+        _remember_section(user_id, C.CB_SCHEDULE)
+        await _clear_screen(event.bot, user_id)
+        await _typing(event.bot, chat_id)
+        await _send_text(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.schedule_page(for_max=True),
+            keyboard=_stub_keyboard(back),
+        )
 
     @dp.message_callback(CallbackData(C.CB_CHOOSE_TARIFF))
     async def on_choose_tariff(event):
