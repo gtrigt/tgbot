@@ -673,7 +673,7 @@ def build_dispatcher() -> Dispatcher:
         _state(user_id)["chosen_tariff"] = tariff
         await _clear_screen(bot, user_id)
         photo_path, photo_bytes = C.tariff_schedule_jpeg(tariff)
-        caption = T.tariff_schedule_caption(tariff)
+        caption = T.tariff_schedule_caption(tariff, for_max=True)
         keyboard = _tariff_detail_keyboard()
         attachment = None
         if photo_bytes:

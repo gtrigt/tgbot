@@ -279,30 +279,47 @@ def booking_thanks(manager_contact: str) -> str:
     )
 
 
-def tariff_standard_schedule() -> str:
-    return (
-        "Вот твое расписание, по которому будут планироваться занятия. "
-        "На тарифе Стандарт у тебя будет проходить 3 занятия каждую неделю:\n\n"
-        "Лекция - запись занятия, после которого ты можешь задать все возникшие вопросы "
-        "преподавателю в ЛС. Важно, чтобы вы изучили всю информацию по занятию до начала Regulars\n\n"
-        "Regulars - наши уроки, которые проходят напрямую с преподавателем в Zoom. "
+def _quote_block(text: str, *, for_max: bool) -> str:
+    """Telegram green quote bar vs a MAX-safe vertical-bar prefix on every line."""
+    if not for_max:
+        return f"<blockquote>{text}</blockquote>"
+    return "\n".join(f"▍ {line}" if line else "▍" for line in text.split("\n"))
+
+
+def tariff_standard_schedule(*, for_max: bool = False) -> str:
+    lecture_quote = _quote_block(
+        "запись занятия, после которого ты можешь задать все возникшие вопросы "
+        "преподавателю в ЛС ✍️\n"
+        "Важно, чтобы вы изучили всю информацию по занятию до начала Regulars",
+        for_max=for_max,
+    )
+    regulars_quote = _quote_block(
+        "наши уроки, которые проходят <b>напрямую</b> с преподавателем в Zoom 👨‍💻\n"
         "Там мы общаемся и погружаемся в английский язык по комфортным материалам "
-        "и с нашими лучшими преподавателями!\n\n"
-        "Более того, после записи вы получаете доступ к личному кабинету, где можно найти "
-        "тонну интересных материалов, домашнее задание, расписание и так далее!\n"
-        "Понятно дело, что все это будет дублироваться в телеграмм-группе)"
+        "и с нашими <b>лучшими</b> преподавателями!",
+        for_max=for_max,
+    )
+    return (
+        "Вот твое расписание, по которому будут планироваться занятия 📅\n"
+        'На тарифе <b>"Стандарт"</b> у тебя будет проходить <b>3 занятия</b> каждую неделю:\n\n'
+        f"<b>Лекция</b>\n"
+        f"{lecture_quote}\n\n"
+        f"<b>Regulars</b>\n"
+        f"{regulars_quote}\n\n"
+        "Более того, после записи вы получаете доступ к <b>личному кабинету</b> 👨‍💻\n"
+        "Там можно найти тонну интересных материалов 📁, домашнее задание, расписание и так далее!"
     )
 
 
-def tariff_schedule_caption(tariff: str) -> str:
+def tariff_schedule_caption(tariff: str, *, for_max: bool = False) -> str:
     """Schedule text for a chosen tariff. Pro and VIP copy has not arrived yet."""
     if tariff == "Стандарт":
-        return tariff_standard_schedule()
+        return tariff_standard_schedule(for_max=for_max)
     if tariff == "Про":
         return "<b>Про</b>\n\nЭто тестовое сообщение. Текст тарифа ещё готовится."
     if tariff == "VIP":
         return "<b>VIP</b>\n\nЭто тестовое сообщение. Текст тарифа ещё готовится."
-    return tariff_standard_schedule()
+    return tariff_standard_schedule(for_max=for_max)
 
 
 def course_booking_thanks(manager_contact: str) -> str:
