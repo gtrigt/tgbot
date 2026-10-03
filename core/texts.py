@@ -304,6 +304,15 @@ def _regulars_quote(*, for_max: bool) -> str:
     )
 
 
+def _razbor_quote(*, for_max: bool) -> str:
+    return _quote_block(
+        "сюда приходят за ответами на ваши вопросы или <b>БОЛЕЕ глубоким</b> изучением языка ✍️\n"
+        "Каждый урок мы тренируем что-то <b>абсолютно новое</b> и "
+        "<b>доводим старое до совершенства</b>",
+        for_max=for_max,
+    )
+
+
 def tariff_standard_schedule(*, for_max: bool = False) -> str:
     return (
         "Вот твое расписание, по которому будут планироваться занятия 📅\n"
@@ -318,12 +327,6 @@ def tariff_standard_schedule(*, for_max: bool = False) -> str:
 
 
 def tariff_pro_schedule(*, for_max: bool = False) -> str:
-    razbor_quote = _quote_block(
-        "сюда приходят за ответами на ваши вопросы или <b>БОЛЕЕ глубоким</b> изучением языка ✍️\n"
-        "Каждый урок мы тренируем что-то <b>абсолютно новое</b> и "
-        "<b>доводим старое до совершенства</b>",
-        for_max=for_max,
-    )
     return (
         "Вот твое расписание, по которому будут планироваться занятия 📅\n"
         'На тарифе <b>"ПРО"</b> у тебя будет проходить от 3 до 4 <b>занятий</b> каждую неделю:\n\n'
@@ -332,20 +335,36 @@ def tariff_pro_schedule(*, for_max: bool = False) -> str:
         f"<b>Regulars</b>\n"
         f"{_regulars_quote(for_max=for_max)}\n\n"
         f"<b>Разбор</b>\n"
-        f"{razbor_quote}\n\n"
+        f"{_razbor_quote(for_max=for_max)}\n\n"
         "<b>Speaking Club</b>\n\n"
         "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!"
     )
 
 
+def tariff_vip_schedule(*, for_max: bool = False) -> str:
+    return (
+        'Взяв тариф <b>"VIP"</b> вы получаете самое результативное обучение, которое наша школа '
+        "тщательно продумала: тут объединяются высокие баллы, понимание языка, и много работы!\n"
+        "Вы получаете возможность посещать более <b>5 занятий</b> в неделю и наши бонусы, "
+        "о которых можно узнать на консультации 😉\n\n"
+        f"<b>Лекция</b>\n"
+        f"{_lecture_quote(for_max=for_max)}\n\n"
+        f"<b>Regulars</b>\n"
+        f"{_regulars_quote(for_max=for_max)}\n\n"
+        f"<b>Разбор</b>\n"
+        f"{_razbor_quote(for_max=for_max)}\n\n"
+        "<b>Speaking Club + Reading Club + Memory Club</b>\n\n"
+        "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!"
+    )
+
+
 def tariff_schedule_caption(tariff: str, *, for_max: bool = False) -> str:
-    """Schedule text for a chosen tariff. VIP copy has not arrived yet."""
     if tariff == "Стандарт":
         return tariff_standard_schedule(for_max=for_max)
     if tariff == "Про":
         return tariff_pro_schedule(for_max=for_max)
     if tariff == "VIP":
-        return "<b>VIP</b>\n\nЭто тестовое сообщение. Текст тарифа ещё готовится."
+        return tariff_vip_schedule(for_max=for_max)
     return tariff_standard_schedule(for_max=for_max)
 
 
