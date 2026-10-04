@@ -17,7 +17,6 @@ PHOTO_MAIN_MENU = "Ushool.png"
 PHOTO_CONSULTATION = "freelesson.png"
 PHOTO_ABOUT = "boutus.png"
 PHOTO_LESSONS = "lessons.png"
-PHOTO_COURSE = "zapis.png"
 
 # constants.py lives in core/, the pictures live next to bot.py.
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

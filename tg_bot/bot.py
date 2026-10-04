@@ -734,14 +734,18 @@ async def show_course_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user_id = update.effective_user.id
     remember_section(context, user_id, C.CB_COURSE_EGE)
     remember_schedule_origin(context, user_id, C.CB_COURSE_EGE)
-    await send_screen_photo(
-        update,
-        context,
-        C.PHOTO_COURSE,
-        T.course_ege_page(),
-        course_ege_keyboard(),
-        caption_fallback=T.course_ege_page(for_max=True),
-    )
+    try:
+        msg = await query.message.reply_text(
+            T.course_ege_page(),
+            reply_markup=course_ege_keyboard(),
+        )
+    except BadRequest as e:
+        logger.warning("ЕГЭ page with custom emoji was rejected, sending fallback: %s", e)
+        msg = await query.message.reply_text(
+            T.course_ege_page(for_max=True),
+            reply_markup=course_ege_keyboard(),
+        )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def show_course_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -846,15 +850,22 @@ def tariff_detail_keyboard() -> InlineKeyboardMarkup:
 async def _send_ege_tariff_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show the ЕГЭ text again with Стандарт / Про / VIP buttons."""
     await clear_current_screen(update, context)
-    await send_screen_photo(
-        update,
-        context,
-        C.PHOTO_COURSE,
-        T.course_ege_page(),
-        tariff_choice_keyboard(custom_emoji=True),
-        caption_fallback=T.course_ege_page(for_max=True),
-        reply_markup_fallback=tariff_choice_keyboard(custom_emoji=False),
-    )
+    chat_id = update.effective_chat.id
+    user_id = update.effective_user.id
+    try:
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=T.course_ege_page(),
+            reply_markup=tariff_choice_keyboard(custom_emoji=True),
+        )
+    except BadRequest as e:
+        logger.warning("ЕГЭ tariff list with custom emoji was rejected: %s", e)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=T.course_ege_page(for_max=True),
+            reply_markup=tariff_choice_keyboard(custom_emoji=False),
+        )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
