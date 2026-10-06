@@ -331,6 +331,10 @@ def _razbor_quote(*, for_max: bool) -> str:
     )
 
 
+def _tariff_price(current: str, old: str) -> str:
+    return f"<b>Стоимость:</b> {current} <s>{old}</s>"
+
+
 def tariff_standard_schedule(*, for_max: bool = False) -> str:
     return (
         "Вот твое расписание, по которому будут планироваться занятия 📅\n"
@@ -340,7 +344,8 @@ def tariff_standard_schedule(*, for_max: bool = False) -> str:
         f"<b>Regulars</b>\n"
         f"{_regulars_quote(for_max=for_max)}\n\n"
         "Более того, после записи вы получаете доступ к <b>личному кабинету</b> 👨‍💻\n"
-        "Там можно найти тонну интересных материалов 📁, домашнее задание, расписание и так далее!"
+        "Там можно найти тонну интересных материалов 📁, домашнее задание, расписание и так далее!\n\n"
+        f"{_tariff_price('7.990р', '8.990р')}"
     )
 
 
@@ -355,7 +360,8 @@ def tariff_pro_schedule(*, for_max: bool = False) -> str:
         f"<b>Разбор</b>\n"
         f"{_razbor_quote(for_max=for_max)}\n\n"
         "<b>Speaking Club</b>\n\n"
-        "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!"
+        "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!\n\n"
+        f"{_tariff_price('10.990р', '13.990р')}"
     )
 
 
@@ -372,7 +378,8 @@ def tariff_vip_schedule(*, for_max: bool = False) -> str:
         f"<b>Разбор</b>\n"
         f"{_razbor_quote(for_max=for_max)}\n\n"
         "<b>Speaking Club + Reading Club + Memory Club</b>\n\n"
-        "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!"
+        "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!\n\n"
+        f"{_tariff_price('12.990р', '15.990р')}"
     )
 
 
