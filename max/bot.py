@@ -1214,6 +1214,10 @@ async def main() -> None:
     finally:
         autosave.cancel()
         _save_state()
+        try:
+            await bot.close_session()
+        except Exception:
+            logger.warning("Could not close MAX HTTP session", exc_info=True)
 
 
 async def _run(bot: Bot, dp: Dispatcher) -> None:
