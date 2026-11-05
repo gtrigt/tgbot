@@ -6,8 +6,10 @@ Run: python -m max.bot
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import signal
 from typing import Any
 
 from maxapi import Bot, CallbackData, Command, Dispatcher, InlineKeyboardBuilder, Text
@@ -49,6 +51,45 @@ def _state(user_id: int) -> dict[str, Any]:
     return user_data.setdefault(user_id, {})
 
 
+# User state survives restarts: chosen tariff, where «Назад» leads, the question mode.
+STATE_FILE = os.path.join(C.PROJECT_ROOT, "data", "max_state.json")
+_STATE_SAVE_EVERY = 30  # seconds
+
+
+def _load_state() -> None:
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        return
+    except Exception:
+        logger.exception("Could not read %s, starting with empty state", STATE_FILE)
+        return
+    for key, value in raw.items():
+        try:
+            user_data[int(key)] = value
+        except (TypeError, ValueError):
+            continue
+    logger.info("Loaded state for %s MAX user(s)", len(user_data))
+
+
+def _save_state() -> None:
+    try:
+        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+        tmp = STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in user_data.items()}, f, ensure_ascii=False)
+        os.replace(tmp, STATE_FILE)
+    except Exception:
+        logger.exception("Could not save %s", STATE_FILE)
+
+
+async def _autosave_state() -> None:
+    while True:
+        await asyncio.sleep(_STATE_SAVE_EVERY)
+        _save_state()
+
+
 async def _upload(bot: Bot, path: str, kind: str) -> dict[str, Any] | None:
     """Upload media once and reuse the returned attachment token afterwards."""
     if not os.path.exists(path):
@@ -64,6 +105,28 @@ async def _upload(bot: Bot, path: str, kind: str) -> dict[str, Any] | None:
         return None
     _attachment_cache[path] = attachment
     return attachment
+
+
+async def _upload_jpeg(bot: Bot, path: str) -> tuple[str, dict[str, Any] | None]:
+    """Shrink a PNG to JPEG and upload it once; later sends reuse the token."""
+    key = f"jpeg:{path}"
+    cached = _attachment_cache.get(key)
+    if cached is not None:
+        return path, cached
+    path, photo_bytes = C.prepare_photo_jpeg(path)
+    if not photo_bytes:
+        logger.warning("Photo not found: %s", path)
+        return path, None
+    try:
+        attachment = await bot.upload_image(
+            buffer=photo_bytes,
+            filename=os.path.basename(path) + ".jpg",
+        )
+    except Exception:
+        logger.exception("Failed to upload photo %s", path)
+        return path, None
+    _attachment_cache[key] = attachment
+    return path, attachment
 
 
 async def _typing(bot: Bot, chat_id: int | None) -> None:
@@ -349,16 +412,7 @@ async def _send_photo(
     keyboard: dict[str, Any] | None = None,
     track: bool = True,
 ):
-    path, photo_bytes = C.prepare_photo_jpeg(photo_path)
-    attachment = None
-    if photo_bytes:
-        try:
-            attachment = await bot.upload_image(
-                buffer=photo_bytes,
-                filename=os.path.basename(path) + ".jpg",
-            )
-        except Exception:
-            logger.exception("Failed to upload photo %s", path)
+    _, attachment = await _upload_jpeg(bot, photo_path)
     response = await bot.send_message(
         chat_id=chat_id,
         user_id=None if chat_id is not None else user_id,
@@ -455,6 +509,10 @@ async def _ack(event, toast: str | None = None) -> tuple[int | None, int | None]
         _state(user_id)["first_name"] = first_name
     payload = getattr(getattr(event.update, "callback", None), "payload", None)
     logger.info("callback payload=%s chat_id=%s user_id=%s", payload, chat_id, user_id)
+    state_key = user_id if user_id is not None else chat_id
+    if state_key is not None and payload != C.CB_ASK_QUESTION_WRITE:
+        # Any other button means the user moved on: the next message is not a question.
+        _state(state_key).pop("awaiting_question", None)
     try:
         await event.answer(notification=toast)
     except Exception:
@@ -587,7 +645,7 @@ def build_dispatcher() -> Dispatcher:
             user_id=user_id,
             path=slide.path,
             kind="video" if slide.kind == "video" else "image",
-            caption=slide.caption,
+            caption=slide.caption_max,
             keyboard=_reviews_keyboard(index),
         )
         _state(user_id)["review_index"] = index
@@ -677,16 +735,7 @@ def build_dispatcher() -> Dispatcher:
         await _typing(event.bot, chat_id)
         caption = T.schedule_page(for_max=True)
         keyboard = _stub_keyboard(back)
-        photo_path, photo_bytes = C.prepare_photo_jpeg(C.general_schedule_photo())
-        attachment = None
-        if photo_bytes:
-            try:
-                attachment = await event.bot.upload_image(
-                    buffer=photo_bytes,
-                    filename=os.path.basename(photo_path) + ".jpg",
-                )
-            except Exception:
-                logger.exception("Failed to upload general schedule photo %s", photo_path)
+        _, attachment = await _upload_jpeg(event.bot, C.general_schedule_photo())
         response = await event.bot.send_message(
             chat_id=chat_id,
             text=caption,
@@ -719,18 +768,9 @@ def build_dispatcher() -> Dispatcher:
         user_id = user_id or chat_id
         _state(user_id)["chosen_tariff"] = tariff
         await _clear_screen(bot, user_id)
-        photo_path, photo_bytes = C.tariff_schedule_jpeg(tariff)
         caption = T.tariff_schedule_caption(tariff, for_max=True)
         keyboard = _tariff_detail_keyboard()
-        attachment = None
-        if photo_bytes:
-            try:
-                attachment = await bot.upload_image(
-                    buffer=photo_bytes,
-                    filename=os.path.basename(photo_path) + ".jpg",
-                )
-            except Exception:
-                logger.exception("Failed to upload schedule photo %s", photo_path)
+        _, attachment = await _upload_jpeg(bot, C.tariff_schedule_photo(tariff))
         response = await bot.send_message(
             chat_id=chat_id,
             text=caption,
@@ -1159,6 +1199,24 @@ async def main() -> None:
     require_max_config()
     bot = Bot(token=MAX_BOT_TOKEN, auto_check_subscriptions=False)
     dp = build_dispatcher()
+    _load_state()
+    autosave = asyncio.create_task(_autosave_state())
+    # systemd stops the service with SIGTERM: stop cleanly so the state is saved.
+    main_task = asyncio.current_task()
+    try:
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, main_task.cancel)
+    except (NotImplementedError, RuntimeError):
+        pass
+    try:
+        await _run(bot, dp)
+    except asyncio.CancelledError:
+        logger.info("MAX bot stopping")
+    finally:
+        autosave.cancel()
+        _save_state()
+
+
+async def _run(bot: Bot, dp: Dispatcher) -> None:
 
     me = await bot.get_me()
     logger.info("MAX bot identity: id=%s username=%s", me.user_id, me.username)

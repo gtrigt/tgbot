@@ -20,6 +20,7 @@ PHOTO_LESSONS = "lessons.png"
 
 # constants.py lives in core/, the pictures live next to bot.py.
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROJECT_ROOT = _PROJECT_ROOT
 
 
 def screen_photo(filename: str) -> str:
@@ -90,6 +91,7 @@ PHRASES_COVER_PATH = os.path.join("materials", "Обложка_словарь.pn
 TOP25_COVER_PATH = os.path.join("materials", "Обложка_вуз.png")
 
 # External links
+SITE_URL = "https://uschoolacademy.ru"
 REVIEWS_URL = "https://telegra.ph/Samye-chestnye-otzyvy-ot-samyh-luchshih-uchenikov-01-12"
 YANDEX_PHRASES_URL = "https://disk.yandex.ru/d/WDh3HMzOMipruQ"
 YANDEX_TOP25_URL = "https://disk.yandex.ru/d/a4R1HUh5FFatsA"

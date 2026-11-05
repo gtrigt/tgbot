@@ -2,6 +2,8 @@
 
 import html
 
+from core.constants import SITE_URL
+
 
 def _esc(value: object) -> str:
     return html.escape(str(value), quote=False)
@@ -35,7 +37,8 @@ def subscription_bot_not_admin(channel_label: str) -> str:
 
 
 def main_menu(first_name: str) -> str:
-    name = first_name or "друг"
+    # The name comes from the user's profile and may contain < or &.
+    name = _esc(first_name or "друг")
     return (
         f"What's up, {name}? \n\n"
         "Здесь ты можешь:\n"
@@ -55,7 +58,7 @@ def reviews_page() -> str:
 
 def ask_question_page() -> str:
     return (
-        "Мы разместили ответы на самые частые вопросы на нашем сайте 👈\n\n"
+        f"Мы разместили ответы на самые частые вопросы на нашем <b><a href=\"{SITE_URL}\">сайте</a></b> 👈\n\n"
         "Если же вы не смогли найти свой вопрос, <b>нажмите на кнопку ниже</b> и напишите свой вопрос!\n"
         "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
     )
@@ -85,12 +88,12 @@ def admin_question_message(
     return (
         "❓ <b>НОВЫЙ ВОПРОС ОТ ПОЛЬЗОВАТЕЛЯ</b>\n\n"
         f"<b>User ID:</b> <code>{user_id}</code>\n"
-        f"<b>Username:</b> {username}\n"
-        f"<b>Имя:</b> {first_name}\n"
-        f"<b>Фамилия:</b> {last_name}\n"
-        f"<b>Язык:</b> {language}\n\n"
-        f"<b>Вопрос:</b>\n{question_text}\n\n"
-        f"<i>Профиль:</i> {profile_hint}"
+        f"<b>Username:</b> {_esc(username)}\n"
+        f"<b>Имя:</b> {_esc(first_name)}\n"
+        f"<b>Фамилия:</b> {_esc(last_name)}\n"
+        f"<b>Язык:</b> {_esc(language)}\n\n"
+        f"<b>Вопрос:</b>\n{_esc(question_text)}\n\n"
+        f"<i>Профиль:</i> {_esc(profile_hint)}"
     )
 
 
@@ -446,7 +449,10 @@ def admin_booking_message(
 
 def help_text() -> str:
     return (
-        "Available commands:\n"
-        "/start - Start the bot\n"
-        "/help - Show this help message\n"
+        "<b>Как пользоваться ботом</b>\n\n"
+        "/start — открыть главное меню\n"
+        "/help — показать эту подсказку\n\n"
+        "Все разделы открываются кнопками под сообщениями. "
+        "Если остался вопрос, нажмите «Задать вопрос ✏️» в главном меню — "
+        "мы ответим в течение получаса."
     )

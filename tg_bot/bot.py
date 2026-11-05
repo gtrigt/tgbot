@@ -6,19 +6,14 @@ Main bot file with basic command handlers
 import asyncio
 import logging
 import os
-from io import BytesIO
-from concurrent.futures import ThreadPoolExecutor
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputFile, InputMediaPhoto, InputMediaVideo
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
+from telegram.ext import Application, CommandHandler, PicklePersistence, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
 from telegram.constants import ChatAction, ChatMemberStatus, ParseMode
-from telegram.error import TelegramError, BadRequest, Forbidden
+from telegram.error import BadRequest, Forbidden
 from config import BOT_TOKEN, ADMIN_ID, CHANNEL_ENGLISH, MANAGER_CONTACT, ENV_FILE
 from core import constants as C
 from core import reviews as R
 from core import texts as T
-
-# Thread pool executor for file I/O operations
-_executor = ThreadPoolExecutor(max_workers=4)
 
 # Enable logging
 logging.basicConfig(
@@ -30,8 +25,8 @@ logger = logging.getLogger(__name__)
 WELCOME_VIDEO_PATH = C.WELCOME_VIDEO_PATH
 MAIN_MENU_IMAGE_PATH = C.MAIN_MENU_IMAGE_PATH
 
-# Предзагруженные file_id для МГНОВЕННОЙ отправки (заполнится после preload_files.py)
-PRELOADED_FILES = {}
+# Bot state (screens, chosen tariff, cached file_ids) survives restarts here.
+STATE_FILE = os.path.join(C.PROJECT_ROOT, "data", "tg_state.pickle")
 
 async def safe_edit_or_reply(query, text: str, reply_markup=None) -> None:
     """Try to edit the current message, fallback to sending a new one."""
@@ -84,6 +79,33 @@ async def clear_current_screen(update: Update, context: ContextTypes.DEFAULT_TYP
         context.user_data.pop(f'current_screen_{user_id}', None)
 
 
+async def send_cached_photo(context: ContextTypes.DEFAULT_TYPE, path: str, **kwargs):
+    """Send a PNG as a photo. Upload it once, then reuse Telegram's file_id.
+
+    Without this every screen re-compressed and re-uploaded the picture.
+    """
+    key = f"file_id:{path}"
+    cached = context.bot_data.get(key)
+    if cached:
+        try:
+            return await context.bot.send_photo(photo=cached, **kwargs)
+        except BadRequest as e:
+            logger.warning("Cached photo %s rejected, uploading again: %s", path, e)
+            context.bot_data.pop(key, None)
+    photo_path, photo_bytes = C.prepare_photo_jpeg(path)
+    if not photo_bytes:
+        raise FileNotFoundError(photo_path)
+    msg = await context.bot.send_photo(
+        photo=InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg"),
+        read_timeout=120,
+        write_timeout=120,
+        **kwargs,
+    )
+    if msg.photo:
+        context.bot_data[key] = msg.photo[-1].file_id
+    return msg
+
+
 async def send_screen_photo(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -98,34 +120,19 @@ async def send_screen_photo(
 
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
-    photo_path, photo_bytes = C.prepare_photo_jpeg(C.screen_photo(filename))
-    logger.info(
-        "Sending screen photo %s from %s (%s bytes prepared)",
-        filename,
-        photo_path,
-        len(photo_bytes) if photo_bytes else 0,
-    )
+    photo_path = C.screen_photo(filename)
 
     async def _send(text: str, markup: InlineKeyboardMarkup):
-        if not photo_bytes:
-            raise FileNotFoundError(photo_path)
-        photo = InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg")
         plain = re.sub(r"<[^>]+>", "", text)
         if len(plain) <= 1024:
-            return await context.bot.send_photo(
+            return await send_cached_photo(
+                context,
+                photo_path,
                 chat_id=chat_id,
-                photo=photo,
                 caption=text,
                 reply_markup=markup,
-                read_timeout=120,
-                write_timeout=120,
             )
-        extra = await context.bot.send_photo(
-            chat_id=chat_id,
-            photo=photo,
-            read_timeout=120,
-            write_timeout=120,
-        )
+        extra = await send_cached_photo(context, photo_path, chat_id=chat_id)
         context.user_data[f'screen_extra_{user_id}'] = extra.message_id
         return await context.bot.send_message(
             chat_id=chat_id,
@@ -371,50 +378,57 @@ async def send_review_slide(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     index = R.normalize(index)
     slide = R.get(index)
     reply_markup = reviews_keyboard(index)
-    cached_file_id = context.bot_data.get(f"file_id:{slide.path}")
     msg = None
 
-    try:
+    async def _send(caption: str):
+        cached_file_id = context.bot_data.get(f"file_id:{slide.path}")
         if cached_file_id:
             if slide.kind == "video":
-                msg = await bot.send_video(
+                return await bot.send_video(
                     chat_id=chat_id, video=cached_file_id,
-                    caption=slide.caption, reply_markup=reply_markup,
+                    caption=caption, reply_markup=reply_markup,
                 )
-            else:
-                msg = await bot.send_photo(
-                    chat_id=chat_id, photo=cached_file_id,
-                    caption=slide.caption, reply_markup=reply_markup,
-                )
-        elif os.path.exists(slide.path):
-            with open(slide.path, "rb") as media_file:
-                if slide.kind == "video":
-                    size = os.path.getsize(slide.path)
-                    logger.info("Uploading review video %s (%s bytes)", slide.path, size)
-                    msg = await bot.send_video(
-                        chat_id=chat_id,
-                        video=InputFile(media_file, filename=os.path.basename(slide.path)),
-                        caption=slide.caption,
-                        reply_markup=reply_markup,
-                        supports_streaming=True,
-                        **_REVIEW_VIDEO_TIMEOUT,
-                    )
-                else:
-                    msg = await bot.send_photo(
-                        chat_id=chat_id, photo=media_file,
-                        caption=slide.caption, reply_markup=reply_markup,
-                    )
-            cache_slide_file_id(context, slide, msg)
-        else:
+            return await bot.send_photo(
+                chat_id=chat_id, photo=cached_file_id,
+                caption=caption, reply_markup=reply_markup,
+            )
+        if not os.path.exists(slide.path):
             logger.warning(
                 "Review media not found: %s (looked in %s)",
                 slide.path,
                 os.path.abspath(slide.path),
             )
-            msg = await bot.send_message(chat_id=chat_id, text=slide.caption, reply_markup=reply_markup)
+            return await bot.send_message(chat_id=chat_id, text=caption, reply_markup=reply_markup)
+        with open(slide.path, "rb") as media_file:
+            if slide.kind == "video":
+                size = os.path.getsize(slide.path)
+                logger.info("Uploading review video %s (%s bytes)", slide.path, size)
+                sent = await bot.send_video(
+                    chat_id=chat_id,
+                    video=InputFile(media_file, filename=os.path.basename(slide.path)),
+                    caption=caption,
+                    reply_markup=reply_markup,
+                    supports_streaming=True,
+                    **_REVIEW_VIDEO_TIMEOUT,
+                )
+            else:
+                sent = await bot.send_photo(
+                    chat_id=chat_id, photo=media_file,
+                    caption=caption, reply_markup=reply_markup,
+                )
+        cache_slide_file_id(context, slide, sent)
+        return sent
+
+    try:
+        try:
+            msg = await _send(slide.caption)
+        except BadRequest as e:
+            # Usually the premium emoji: the bot is not allowed to use it.
+            logger.warning("Review slide %s rejected, retrying with a plain emoji: %s", index, e)
+            msg = await _send(slide.caption_plain)
     except Exception as e:
         logger.error(f"Error sending review slide {index}: {e}", exc_info=True)
-        msg = await bot.send_message(chat_id=chat_id, text=slide.caption, reply_markup=reply_markup)
+        msg = await bot.send_message(chat_id=chat_id, text=slide.caption_plain, reply_markup=reply_markup)
 
     if msg:
         context.user_data[f'reviews_menu_{user_id}'] = msg.message_id
@@ -454,6 +468,8 @@ async def flip_review(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 slide.path,
                 os.path.abspath(slide.path),
             )
+            # Replace the slide, don't stack a new one under it.
+            await safe_delete_message(context.bot, update.effective_chat.id, query.message.message_id)
             await send_review_slide(update, context, index)
             return
         media_file = open(slide.path, "rb")
@@ -520,11 +536,7 @@ async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
     user_id = update.effective_user.id
 
-    message_text = (
-        "Мы разместили ответы на самые частые вопросы на нашем сайте 👈\n\n"
-        "Если же вы не смогли найти свой вопрос, <b>нажмите на кнопку ниже</b> и напишите свой вопрос!\n"
-        "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
-    )
+    message_text = T.ask_question_page()
 
     keyboard = [
         [InlineKeyboardButton("Задать свой вопрос!", callback_data=C.CB_ASK_QUESTION_WRITE)],
@@ -532,7 +544,11 @@ async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
+    msg = await query.message.reply_text(
+        message_text,
+        reply_markup=reply_markup,
+        disable_web_page_preview=True,
+    )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
@@ -546,10 +562,7 @@ async def start_ask_question_write(update: Update, context: ContextTypes.DEFAULT
     user_id = update.effective_user.id
     context.user_data[f'awaiting_question_{user_id}'] = True
 
-    message_text = (
-        "Напишите ваш вопрос одним сообщением в этот чат.\n\n"
-        "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
-    )
+    message_text = T.ask_question_prompt()
     keyboard = [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
@@ -574,34 +587,34 @@ async def handle_user_question_message(update: Update, context: ContextTypes.DEF
 
     context.user_data.pop(f'awaiting_question_{user_id}', None)
 
-    username = f"@{user.username}" if user.username else "Нет username"
-    first_name = user.first_name if user.first_name else "Не указано"
-    last_name = user.last_name if user.last_name else "Не указано"
-    language = user.language_code if user.language_code else "Не указан"
-
-    admin_message = (
-        "❓ <b>НОВЫЙ ВОПРОС ОТ ПОЛЬЗОВАТЕЛЯ</b>\n\n"
-        f"<b>User ID:</b> <code>{user_id}</code>\n"
-        f"<b>Username:</b> {username}\n"
-        f"<b>Имя:</b> {first_name}\n"
-        f"<b>Фамилия:</b> {last_name}\n"
-        f"<b>Язык:</b> {language}\n\n"
-        f"<b>Вопрос:</b>\n{question_text}\n\n"
-        f"<i>Профиль:</i> tg://user?id={user_id}"
+    admin_message = T.admin_question_message(
+        user_id=user_id,
+        username=f"@{user.username}" if user.username else "Нет username",
+        first_name=user.first_name or "Не указано",
+        last_name=user.last_name or "Не указано",
+        language=user.language_code or "Не указан",
+        question_text=question_text,
+        profile_hint=f"tg://user?id={user_id}",
     )
-
-    if ADMIN_ID:
-        try:
-            await context.bot.send_message(chat_id=ADMIN_ID, text=admin_message)
-        except Exception as e:
-            logger.error(f"❌ Failed to send question to admin: {e}", exc_info=True)
+    await notify_telegram_admin(context, admin_message)
 
     await send_new_screen_text(
         update,
         context,
-        "Спасибо! Мы получили ваш вопрос и свяжемся с вами в течение получаса ✏️",
+        T.ask_question_thanks(),
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]),
     )
+
+
+async def cancel_question_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Any button except «Задать свой вопрос!» means the user moved on.
+
+    Runs before the real button handler (group -1), so the next text message
+    is not sent to the admin as a question by mistake.
+    """
+    query = update.callback_query
+    if query and query.data != C.CB_ASK_QUESTION_WRITE and update.effective_user:
+        context.user_data.pop(f'awaiting_question_{update.effective_user.id}', None)
 
 
 async def handle_home(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -776,23 +789,15 @@ async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         ]
     )
     caption = T.schedule_page()
-    photo_path, photo_bytes = C.prepare_photo_jpeg(C.general_schedule_photo())
-    logger.info(
-        "Showing general schedule from %s (%s bytes prepared)",
-        photo_path,
-        len(photo_bytes) if photo_bytes else 0,
-    )
+    photo_path = C.general_schedule_photo()
     chat_id = update.effective_chat.id
     try:
-        if not photo_bytes:
-            raise FileNotFoundError(photo_path)
-        msg = await context.bot.send_photo(
+        msg = await send_cached_photo(
+            context,
+            photo_path,
             chat_id=chat_id,
-            photo=InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg"),
             caption=caption,
             reply_markup=keyboard,
-            read_timeout=120,
-            write_timeout=120,
         )
     except Exception:
         logger.exception("Could not send general schedule photo %s", photo_path)
@@ -880,28 +885,19 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
         C.CB_TARIFF_VIP: "VIP",
     }.get(query.data, "Стандарт")
     context.user_data[f'chosen_tariff_{user_id}'] = tariff
-    photo_path, photo_bytes = C.tariff_schedule_jpeg(tariff)
+    photo_path = C.tariff_schedule_photo(tariff)
     caption = T.tariff_schedule_caption(tariff)
-    logger.info(
-        "Showing tariff schedule %s from %s (%s bytes prepared)",
-        tariff,
-        photo_path,
-        len(photo_bytes) if photo_bytes else 0,
-    )
 
     await clear_current_screen(update, context)
     keyboard = tariff_detail_keyboard()
     chat_id = update.effective_chat.id
     try:
-        if not photo_bytes:
-            raise FileNotFoundError(photo_path)
-        msg = await context.bot.send_photo(
+        msg = await send_cached_photo(
+            context,
+            photo_path,
             chat_id=chat_id,
-            photo=InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg"),
             caption=caption,
             reply_markup=keyboard,
-            read_timeout=120,
-            write_timeout=120,
         )
     except Exception:
         logger.exception("Could not send tariff schedule photo %s", photo_path)
@@ -1096,7 +1092,7 @@ async def show_materials_ege(update: Update, context: ContextTypes.DEFAULT_TYPE)
     materials_photo_path = os.path.join("materials", "материалы_фото_compressed.jpg")
     
     # OPTIMIZED: Check preloaded file_id first, then cached
-    cached_file_id = PRELOADED_FILES.get('materials_menu') or context.bot_data.get(f"file_id:{materials_photo_path}")
+    cached_file_id = context.bot_data.get(f"file_id:{materials_photo_path}")
     
     try:
         if cached_file_id:
@@ -1167,6 +1163,7 @@ async def delete_previous_materials(update: Update, context: ContextTypes.DEFAUL
     prev_photo_id = context.user_data.get(f'material_photo_{user_id}')
     prev_doc_id = context.user_data.get(f'material_doc_{user_id}')
     prev_writing_id = context.user_data.get(f'material_writing_{user_id}')
+    prev_text_id = context.user_data.get(f'material_text_{user_id}')
     
     # Delete messages in parallel
     async def delete_message(msg_id):
@@ -1181,6 +1178,7 @@ async def delete_previous_materials(update: Update, context: ContextTypes.DEFAUL
         delete_message(prev_photo_id),
         delete_message(prev_doc_id),
         delete_message(prev_writing_id),
+        delete_message(prev_text_id),
         return_exceptions=True
     )
     
@@ -1188,6 +1186,7 @@ async def delete_previous_materials(update: Update, context: ContextTypes.DEFAUL
     context.user_data.pop(f'material_photo_{user_id}', None)
     context.user_data.pop(f'material_doc_{user_id}', None)
     context.user_data.pop(f'material_writing_{user_id}', None)
+    context.user_data.pop(f'material_text_{user_id}', None)
 
 
 async def delete_all_menus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1264,19 +1263,17 @@ async def handle_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     # Send photo first (cached file_id for speed)
     if os.path.exists(image_path):
-        cached_file_id = PRELOADED_FILES.get('phrases_cover') or context.bot_data.get(f"file_id:{image_path}")
+        cached_file_id = context.bot_data.get(f"file_id:{image_path}")
         if cached_file_id:
             photo_msg = await context.bot.send_photo(
                 chat_id=update.effective_chat.id,
                 photo=cached_file_id,
-                reply_markup=reply_markup,
             )
         else:
             with open(image_path, "rb") as img_file:
                 photo_msg = await context.bot.send_photo(
                     chat_id=update.effective_chat.id,
                     photo=img_file,
-                    reply_markup=reply_markup,
                 )
             if photo_msg.photo:
                 context.bot_data[f"file_id:{image_path}"] = photo_msg.photo[-1].file_id
@@ -1310,11 +1307,6 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     
     # Paths to materials
     image_path = os.path.join("materials", "Обложка_вуз.png")
-    pdf_path = os.path.join("materials", "ТОП 25 университетов России by USCHOOL.pdf")
-
-    # Create keyboard with "Back" button
-    back_keyboard = [[InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]]
-    back_reply_markup = InlineKeyboardMarkup(back_keyboard)
 
     # Send photo first (cached file_id for speed)
     if os.path.exists(image_path):
@@ -1323,14 +1315,12 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             photo_msg = await context.bot.send_photo(
                 chat_id=update.effective_chat.id,
                 photo=cached_file_id,
-                reply_markup=back_reply_markup,
             )
         else:
             with open(image_path, "rb") as img_file:
                 photo_msg = await context.bot.send_photo(
                     chat_id=update.effective_chat.id,
                     photo=img_file,
-                    reply_markup=back_reply_markup,
                 )
             if photo_msg.photo:
                 context.bot_data[f"file_id:{image_path}"] = photo_msg.photo[-1].file_id
@@ -1477,14 +1467,28 @@ async def handle_book_consultation(update: Update, context: ContextTypes.DEFAULT
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
+async def admin_emoji_ids(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Admin sends premium emoji to the bot, the bot answers with their ids.
+
+    Runs in its own handler group, so the question flow still works as usual.
+    """
+    message = update.effective_message
+    found = message.parse_entities(["custom_emoji"]) or message.parse_caption_entities(["custom_emoji"])
+    if not found:
+        return
+    lines = [
+        f"{text} — <code>{entity.custom_emoji_id}</code>"
+        for entity, text in found.items()
+    ]
+    await message.reply_text(
+        "ID премиум-эмодзи:\n\n" + "\n".join(lines)
+        + "\n\nВставьте нужный ID в REVIEW_STAR_EMOJI_ID в core/reviews.py"
+    )
+
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
-    help_text = (
-        "Available commands:\n"
-        "/start - Start the bot\n"
-        "/help - Show this help message\n"
-    )
-    await update.message.reply_text(help_text)
+    await update.message.reply_text(T.help_text())
 
 
 def main() -> None:
@@ -1510,15 +1514,19 @@ def main() -> None:
     )
     
     defaults = Defaults(parse_mode=ParseMode.HTML)
+    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+    persistence = PicklePersistence(filepath=STATE_FILE, update_interval=30)
     application = (
         Application.builder()
         .token(BOT_TOKEN)
         .defaults(defaults)
         .request(request)  # Use optimized request
+        .persistence(persistence)
         .build()
     )
 
     # Register handlers
+    application.add_handler(CallbackQueryHandler(cancel_question_mode), group=-1)
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CallbackQueryHandler(show_reviews, pattern=f"^{C.CB_REVIEWS}$"))
@@ -1556,6 +1564,15 @@ def main() -> None:
     application.add_handler(CallbackQueryHandler(handle_writing, pattern=f"^{C.CB_WRITING}$"))
     application.add_handler(CallbackQueryHandler(handle_magazines, pattern=f"^{C.CB_MAGAZINES}$"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_user_question_message))
+    if ADMIN_ID:
+        application.add_handler(
+            MessageHandler(
+                filters.User(user_id=ADMIN_ID)
+                & (filters.Entity("custom_emoji") | filters.CaptionEntity("custom_emoji")),
+                admin_emoji_ids,
+            ),
+            group=1,
+        )
 
     # Run the bot until the user presses Ctrl-C
     logger.info("Bot is starting...")
