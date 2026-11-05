@@ -361,6 +361,20 @@ _REVIEW_VIDEO_TIMEOUT = {
 }
 
 
+_PREMIUM_EMOJI_REJECTED = "review_premium_emoji_rejected"
+
+
+def review_caption(context: ContextTypes.DEFAULT_TYPE, slide: R.ReviewSlide) -> str:
+    """Premium caption until Telegram rejects it once, then always the plain one.
+
+    Without this every send tried the premium caption first, and a video
+    was uploaded twice: once rejected, once with the plain emoji.
+    """
+    if context.bot_data.get(_PREMIUM_EMOJI_REJECTED) == R.REVIEW_STAR_EMOJI_ID:
+        return slide.caption_plain
+    return slide.caption
+
+
 def cache_slide_file_id(context: ContextTypes.DEFAULT_TYPE, slide: R.ReviewSlide, msg) -> None:
     """Remember Telegram's file_id so the next slide flip is instant."""
     if slide.kind == "video" and msg.video:
@@ -419,12 +433,16 @@ async def send_review_slide(update: Update, context: ContextTypes.DEFAULT_TYPE, 
         cache_slide_file_id(context, slide, sent)
         return sent
 
+    caption = review_caption(context, slide)
     try:
         try:
-            msg = await _send(slide.caption)
+            msg = await _send(caption)
         except BadRequest as e:
-            # Usually the premium emoji: the bot is not allowed to use it.
+            if caption == slide.caption_plain:
+                raise
+            # Usually the premium emoji: the bot is not allowed to use it. Remember that.
             logger.warning("Review slide %s rejected, retrying with a plain emoji: %s", index, e)
+            context.bot_data[_PREMIUM_EMOJI_REJECTED] = R.REVIEW_STAR_EMOJI_ID
             msg = await _send(slide.caption_plain)
     except Exception as e:
         logger.error(f"Error sending review slide {index}: {e}", exc_info=True)
@@ -489,12 +507,12 @@ async def flip_review(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 )
             media = InputMediaVideo(
                 media=media_source,
-                caption=slide.caption,
+                caption=review_caption(context, slide),
                 supports_streaming=True,
             )
             edit_timeout = _REVIEW_VIDEO_TIMEOUT
         else:
-            media = InputMediaPhoto(media=media_source, caption=slide.caption)
+            media = InputMediaPhoto(media=media_source, caption=review_caption(context, slide))
             edit_timeout = {}
         msg = await query.edit_message_media(
             media=media,

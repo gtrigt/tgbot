@@ -11,7 +11,8 @@ REVIEWS_DIR = "materials/reviews"
 # Premium (custom) emoji in front of the student's username.
 # Leave empty to show the plain 🌟. To get the id, send the emoji to the bot from
 # the ADMIN_ID account: the bot replies with the id. Paste it here and restart.
-REVIEW_STAR_EMOJI_ID = "891101431"
+# "891101431" was rejected by Telegram (Document_invalid): real ids are ~19 digits.
+REVIEW_STAR_EMOJI_ID = ""
 REVIEW_STAR_FALLBACK = "🌟"
 _STAR = "{star}"
 
@@ -59,7 +60,7 @@ def _max_quotes(text: str) -> str:
 
 
 # Real reviews live in materials/reviews/. The files themselves are not in git:
-# ksenia_review.png, danya.png, malikafin_comp.mp4.
+# ksenia_review.png, danya.png, malika_review.mp4.
 # Layout follows the saved-message screenshots: name and headings bold,
 # results italic, the personal review in a quote block.
 SLIDES: list[ReviewSlide] = [
@@ -117,7 +118,8 @@ SLIDES: list[ReviewSlide] = [
     ),
     ReviewSlide(
         kind="video",
-        path="materials/reviews/malikafin_comp.mp4",
+        # 4.6 MB re-encode of malikafin_comp.mp4 (48.5 MB): same 398x402, ~400 kbit/s.
+        path="materials/reviews/malika_review.mp4",
         template=(
             "<b>Малика (ОГЭ)</b>\n"
             "\n"
