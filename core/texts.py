@@ -1,5 +1,13 @@
 """All user-facing message texts for USCHOOL bots."""
 
+import html
+
+from core.constants import SITE_URL
+
+
+def _esc(value: object) -> str:
+    return html.escape(str(value), quote=False)
+
 
 def start_unverified() -> str:
     return (
@@ -29,12 +37,12 @@ def subscription_bot_not_admin(channel_label: str) -> str:
 
 
 def main_menu(first_name: str) -> str:
-    name = first_name or "друг"
+    # The name comes from the user's profile and may contain < or &.
+    name = _esc(first_name or "друг")
     return (
         f"What's up, {name}? \n\n"
         "Здесь ты можешь:\n"
         "<i>👉🏻 посмотреть отзывы о нашей ответственной и качественной работе 🫶</i>\n\n"
-        "<i>👉🏻 ознакомиться с нашими преподавателями 🧑‍🏫</i>\n\n"
         "<i>👉🏻 получить качественные материалы для изучения языка 📝</i>\n\n"
         "<i>👉🏻 записаться на занятия и начать свой путь в лучшие вузы РФ 🏆</i>\n\n"
         "Ну чего же ты ждешь? Выбирай 👇"
@@ -50,7 +58,7 @@ def reviews_page() -> str:
 
 def ask_question_page() -> str:
     return (
-        "Мы разместили ответы на самые частые вопросы на нашем сайте 👈\n\n"
+        f"Мы разместили ответы на самые частые вопросы на нашем <b><a href=\"{SITE_URL}\">сайте</a></b> 👈\n\n"
         "Если же вы не смогли найти свой вопрос, <b>нажмите на кнопку ниже</b> и напишите свой вопрос!\n"
         "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
     )
@@ -80,12 +88,12 @@ def admin_question_message(
     return (
         "❓ <b>НОВЫЙ ВОПРОС ОТ ПОЛЬЗОВАТЕЛЯ</b>\n\n"
         f"<b>User ID:</b> <code>{user_id}</code>\n"
-        f"<b>Username:</b> {username}\n"
-        f"<b>Имя:</b> {first_name}\n"
-        f"<b>Фамилия:</b> {last_name}\n"
-        f"<b>Язык:</b> {language}\n\n"
-        f"<b>Вопрос:</b>\n{question_text}\n\n"
-        f"<i>Профиль:</i> {profile_hint}"
+        f"<b>Username:</b> {_esc(username)}\n"
+        f"<b>Имя:</b> {_esc(first_name)}\n"
+        f"<b>Фамилия:</b> {_esc(last_name)}\n"
+        f"<b>Язык:</b> {_esc(language)}\n\n"
+        f"<b>Вопрос:</b>\n{_esc(question_text)}\n\n"
+        f"<i>Профиль:</i> {_esc(profile_hint)}"
     )
 
 
@@ -134,6 +142,111 @@ def about_page() -> str:
     )
 
 
+def course_menu() -> str:
+    return "К чему вы бы хотели подготовиться?"
+
+
+def _tg_emoji(fallback: str, emoji_id: str) -> str:
+    return f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
+
+
+# Custom emoji on the ЕГЭ tariff screen. The character inside the tag is what
+# MAX and Telegram clients without custom emoji show instead.
+_EGE_SPARK = _tg_emoji("🌟", "5411580276662897671")
+_EGE_ARROW_STANDARD = _tg_emoji("🍂", "5440456810672696033")
+_EGE_ARROW_PRO = _tg_emoji("🍂", "5429372058427470897")
+_EGE_ARROW_VIP = _tg_emoji("🍂", "5440649508675399942")
+_EGE_PIN_STANDARD = _tg_emoji("📌", "5460889799755842730")
+_EGE_PIN_PRO = _tg_emoji("📌", "5461027178579774083")
+_EGE_PIN_VIP = _tg_emoji("📌", "5429265319900243655")
+_EGE_ALERT = _tg_emoji("🌟", "5411336395534930322")
+
+
+def course_ege_page(*, for_max: bool = False) -> str:
+    """Tariff explanation for the ЕГЭ course.
+
+    Bold spans follow the saved-message screenshots. Each tariff
+    description about Юскулыч is italic from start to end, with the bold
+    words still bold inside it.
+    ``for_max`` keeps the same words, but swaps Telegram-only markup for a
+    plain fallback: custom emoji become the character inside the tag, and the
+    green quotation bar becomes a vertical bar.
+    """
+    spark = _EGE_SPARK
+    arrow_standard = _EGE_ARROW_STANDARD
+    arrow_pro = _EGE_ARROW_PRO
+    arrow_vip = _EGE_ARROW_VIP
+    pin_standard = _EGE_PIN_STANDARD
+    pin_pro = _EGE_PIN_PRO
+    pin_vip = _EGE_PIN_VIP
+    alert = _EGE_ALERT
+    quote = (
+        "<blockquote>Более того, каждые 2 недели мы проводим абсолютно "
+        "бесплатное занятие по номерам 19-36</blockquote>"
+    )
+    if for_max:
+        spark = "🌟"
+        arrow_standard = arrow_pro = arrow_vip = "🍂"
+        pin_standard = pin_pro = pin_vip = "📌"
+        alert = "🌟"
+        quote = (
+            "▍ Более того, каждые 2 недели мы проводим абсолютно "
+            "бесплатное занятие по номерам 19-36"
+        )
+
+    return (
+        "Для вашего удобства мы создали систему <b>тарифов</b>. "
+        f"Для наглядности мы продемонстрируем их на <b>Юскулыче</b> {spark}\n\n"
+        f'<b>"Стандарт"</b> {arrow_standard}\n'
+        f"{pin_standard} <i>Юскулыч является самостоятельным учеником и взял тариф "
+        "с <b>3 занятиями</b> в неделю, которые помогут ему наработать сильную базу "
+        "и написать <b>ЕГЭ на высокие баллы</b></i>\n\n"
+        f'<b>"Про"</b> {arrow_pro}\n'
+        f"{pin_pro} <i>Юскулычу все-таки интересно более глубокое погружение в язык. "
+        'Помимо 3 занятий в неделю он сможет посещать Speaking Club и 2 доп. '
+        'занятия формата "Разбор" (подробнее о форматах в разделе "расписание")</i>\n\n'
+        f'<b>"VIP"</b> {arrow_vip}\n'
+        f"{pin_vip} <i>Юскулыч уверен в том, что <b>напишет экзамен на 90+</b>, ведь он "
+        "заряжен на все 100%. Каждую неделю он может посещать более 5 занятий: "
+        '<b>1 "Лекция", 2 занятия, 1 "Разбор" и наши клубы!</b> Более того, его '
+        "полностью сопроводят в поступлении в <b>ВУЗ мечты</b>, поэтому он не "
+        "волнуется от слова совсем.</i>\n\n"
+        f'{alert} Обязательно посмотрите в раздел <b>"Расписание"</b>, там много '
+        f"интересного!\n\n"
+        f"{quote}"
+    )
+
+
+def materials_profile_menu() -> str:
+    return "К чему вы готовитесь? Мы подготовили материалы специально под ваш профиль"
+
+
+def coming_soon(section: str) -> str:
+    return (
+        f"<b>{section}</b>\n\n"
+        "Раздел уже в разработке — скоро здесь появится вся информация 🚧\n\n"
+        "<i>А пока можно записаться на бесплатную консультацию и спросить всё лично</i> 👇"
+    )
+
+
+def schedule_page(*, for_max: bool = False) -> str:
+    consult_note = _quote_block(
+        "Чуть больше о нашем расписании и бонусах каждого тарифа мы расскажем "
+        "на <b>бесплатной консультации</b> 👇",
+        for_max=for_max,
+    )
+    return (
+        "А вот и наше общее расписание ЕГЭ 📅\n\n"
+        "Мы постарались составить <b>наиболее продуктивное</b> расписание "
+        "для наших учеников 👨‍🎓\n"
+        "И даже придумали новый формат 🍀\n"
+        "<i><b>Разбор</b></i>, где мы отвечаем ваши вопросы и решаем задания "
+        "повышенного уровня сложности, чтобы ничего не могло помешать вам "
+        "на экзамене/олимпиаде!\n\n"
+        f"{consult_note}"
+    )
+
+
 def materials_menu() -> str:
     return (
         "У нас для тебя есть множество авторских материалов, которые мы создавали с душой ❤️\n\n"
@@ -172,11 +285,145 @@ def magazines_material() -> str:
     )
 
 
+def _closed_profile_note(manager_contact: str) -> str:
+    return (
+        "<b>Важно:</b> если у вас стоит закрытый профиль, мы не сможем связаться с вами. "
+        f"В таком случае напишите нам самостоятельно, пожалуйста: {manager_contact} ✏️"
+    )
+
+
 def booking_thanks(manager_contact: str) -> str:
     return (
         "Благодарим за выбор 🌟\n"
         "В ближайшее время мы с Вами свяжемся для назначения времени! ❤️\n\n"
-        f"Также, вы можете сами написать нам в <b>личные сообщения</b> на случай, если у вас стоит скрытый <i>никнейм профиля</i>: {manager_contact} ✏️"
+        f"{_closed_profile_note(manager_contact)}"
+    )
+
+
+def _quote_block(text: str, *, for_max: bool) -> str:
+    """Telegram green quote bar vs a MAX-safe vertical-bar prefix on every line."""
+    if not for_max:
+        return f"<blockquote>{text}</blockquote>"
+    return "\n".join(f"▍ {line}" if line else "▍" for line in text.split("\n"))
+
+
+def _lecture_quote(*, for_max: bool) -> str:
+    return _quote_block(
+        "запись занятия, после которого ты можешь задать все возникшие вопросы "
+        "преподавателю в ЛС ✍️\n"
+        "Важно, чтобы вы изучили всю информацию по занятию до начала Regulars",
+        for_max=for_max,
+    )
+
+
+def _regulars_quote(*, for_max: bool) -> str:
+    return _quote_block(
+        "наши уроки, которые проходят <b>напрямую</b> с преподавателем в Zoom 👨‍💻\n"
+        "Там мы общаемся и погружаемся в английский язык по комфортным материалам "
+        "и с нашими <b>лучшими</b> преподавателями!",
+        for_max=for_max,
+    )
+
+
+def _razbor_quote(*, for_max: bool) -> str:
+    return _quote_block(
+        "сюда приходят за ответами на ваши вопросы или <b>БОЛЕЕ глубоким</b> изучением языка ✍️\n"
+        "Каждый урок мы тренируем что-то <b>абсолютно новое</b> и "
+        "<b>доводим старое до совершенства</b>",
+        for_max=for_max,
+    )
+
+
+def _tariff_price(current: str, old: str) -> str:
+    return f"<b>Стоимость:</b> {current} <s>{old}</s>"
+
+
+def tariff_standard_schedule(*, for_max: bool = False) -> str:
+    return (
+        "Вот твое расписание, по которому будут планироваться занятия 📅\n"
+        'На тарифе <b>"Стандарт"</b> у тебя будет проходить <b>3 занятия</b> каждую неделю:\n\n'
+        f"<b>Лекция</b>\n"
+        f"{_lecture_quote(for_max=for_max)}\n\n"
+        f"<b>Regulars</b>\n"
+        f"{_regulars_quote(for_max=for_max)}\n\n"
+        "Более того, после записи вы получаете доступ к <b>личному кабинету</b> 👨‍💻\n"
+        "Там можно найти тонну интересных материалов 📁, домашнее задание, расписание и так далее!\n\n"
+        f"{_tariff_price('7.990р', '8.990р')}"
+    )
+
+
+def tariff_pro_schedule(*, for_max: bool = False) -> str:
+    return (
+        "Вот твое расписание, по которому будут планироваться занятия 📅\n"
+        'На тарифе <b>"ПРО"</b> у тебя будет проходить от 3 до 4 <b>занятий</b> каждую неделю:\n\n'
+        f"<b>Лекция</b>\n"
+        f"{_lecture_quote(for_max=for_max)}\n\n"
+        f"<b>Regulars</b>\n"
+        f"{_regulars_quote(for_max=for_max)}\n\n"
+        f"<b>Разбор</b>\n"
+        f"{_razbor_quote(for_max=for_max)}\n\n"
+        "<b>Speaking Club</b>\n\n"
+        "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!\n\n"
+        f"{_tariff_price('10.990р', '13.990р')}"
+    )
+
+
+def tariff_vip_schedule(*, for_max: bool = False) -> str:
+    return (
+        'Взяв тариф <b>"VIP"</b> вы получаете самое результативное обучение, которое наша школа '
+        "тщательно продумала: тут объединяются высокие баллы, понимание языка, и много работы!\n"
+        "Вы получаете возможность посещать более <b>5 занятий</b> в неделю и наши бонусы, "
+        "о которых можно узнать на консультации 😉\n\n"
+        f"<b>Лекция</b>\n"
+        f"{_lecture_quote(for_max=for_max)}\n\n"
+        f"<b>Regulars</b>\n"
+        f"{_regulars_quote(for_max=for_max)}\n\n"
+        f"<b>Разбор</b>\n"
+        f"{_razbor_quote(for_max=for_max)}\n\n"
+        "<b>Speaking Club + Reading Club + Memory Club</b>\n\n"
+        "Также не забываем про бесплатный клуб 19-36 каждые 2 недели!\n\n"
+        f"{_tariff_price('12.990р', '15.990р')}"
+    )
+
+
+def tariff_schedule_caption(tariff: str, *, for_max: bool = False) -> str:
+    if tariff == "Стандарт":
+        return tariff_standard_schedule(for_max=for_max)
+    if tariff == "Про":
+        return tariff_pro_schedule(for_max=for_max)
+    if tariff == "VIP":
+        return tariff_vip_schedule(for_max=for_max)
+    return tariff_standard_schedule(for_max=for_max)
+
+
+def course_booking_thanks(manager_contact: str) -> str:
+    return (
+        "Благодарим за запись на курс 🌟\n"
+        "В ближайшее время мы с Вами свяжемся, чтобы обсудить детали! ❤️\n\n"
+        f"{_closed_profile_note(manager_contact)}"
+    )
+
+
+def admin_course_booking_message(
+    *,
+    user_id: int,
+    username: str,
+    first_name: str,
+    last_name: str,
+    language: str,
+    profile_hint: str,
+    tariff: str,
+) -> str:
+    return (
+        "🔔 <b>НОВАЯ ЗАПИСЬ НА КУРС!</b>\n\n"
+        "<b>Курс:</b> ЕГЭ\n"
+        f"<b>Тариф:</b> {_esc(tariff)}\n\n"
+        f"<b>User ID:</b> <code>{user_id}</code>\n"
+        f"<b>Username:</b> {_esc(username)}\n"
+        f"<b>Имя:</b> {_esc(first_name)}\n"
+        f"<b>Фамилия:</b> {_esc(last_name)}\n"
+        f"<b>Язык:</b> {_esc(language)}\n\n"
+        f"<i>Профиль:</i> {_esc(profile_hint)}"
     )
 
 
@@ -192,17 +439,20 @@ def admin_booking_message(
     return (
         "🔔 <b>НОВАЯ ЗАПИСЬ НА КОНСУЛЬТАЦИЮ!</b>\n\n"
         f"<b>User ID:</b> <code>{user_id}</code>\n"
-        f"<b>Username:</b> {username}\n"
-        f"<b>Имя:</b> {first_name}\n"
-        f"<b>Фамилия:</b> {last_name}\n"
-        f"<b>Язык:</b> {language}\n\n"
-        f"<i>Профиль:</i> {profile_hint}"
+        f"<b>Username:</b> {_esc(username)}\n"
+        f"<b>Имя:</b> {_esc(first_name)}\n"
+        f"<b>Фамилия:</b> {_esc(last_name)}\n"
+        f"<b>Язык:</b> {_esc(language)}\n\n"
+        f"<i>Профиль:</i> {_esc(profile_hint)}"
     )
 
 
 def help_text() -> str:
     return (
-        "Available commands:\n"
-        "/start - Start the bot\n"
-        "/help - Show this help message\n"
+        "<b>Как пользоваться ботом</b>\n\n"
+        "/start — открыть главное меню\n"
+        "/help — показать эту подсказку\n\n"
+        "Все разделы открываются кнопками под сообщениями. "
+        "Если остался вопрос, нажмите «Задать вопрос ✏️» в главном меню — "
+        "мы ответим в течение получаса."
     )

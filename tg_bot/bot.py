@@ -6,18 +6,14 @@ Main bot file with basic command handlers
 import asyncio
 import logging
 import os
-from io import BytesIO
-from concurrent.futures import ThreadPoolExecutor
-from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputMediaPhoto
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
-from telegram.constants import ChatMemberStatus, ParseMode
-from telegram.error import TelegramError, BadRequest, Forbidden
-from config import BOT_TOKEN, ADMIN_ID, CHANNEL_ENGLISH, MANAGER_CONTACT
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, InputFile, InputMediaPhoto, InputMediaVideo
+from telegram.ext import Application, CommandHandler, PicklePersistence, CallbackQueryHandler, ContextTypes, Defaults, MessageHandler, filters
+from telegram.constants import ChatAction, ChatMemberStatus, ParseMode
+from telegram.error import BadRequest, Forbidden
+from config import BOT_TOKEN, ADMIN_ID, CHANNEL_ENGLISH, MANAGER_CONTACT, ENV_FILE
 from core import constants as C
+from core import reviews as R
 from core import texts as T
-
-# Thread pool executor for file I/O operations
-_executor = ThreadPoolExecutor(max_workers=4)
 
 # Enable logging
 logging.basicConfig(
@@ -29,8 +25,8 @@ logger = logging.getLogger(__name__)
 WELCOME_VIDEO_PATH = C.WELCOME_VIDEO_PATH
 MAIN_MENU_IMAGE_PATH = C.MAIN_MENU_IMAGE_PATH
 
-# Предзагруженные file_id для МГНОВЕННОЙ отправки (заполнится после preload_files.py)
-PRELOADED_FILES = {}
+# Bot state (screens, chosen tariff, cached file_ids) survives restarts here.
+STATE_FILE = os.path.join(C.PROJECT_ROOT, "data", "tg_state.pickle")
 
 async def safe_edit_or_reply(query, text: str, reply_markup=None) -> None:
     """Try to edit the current message, fallback to sending a new one."""
@@ -40,15 +36,23 @@ async def safe_edit_or_reply(query, text: str, reply_markup=None) -> None:
         logger.warning(f"Could not edit message, sending new one: {e}")
         await query.message.reply_text(text, reply_markup=reply_markup)
 
-async def safe_answer(query) -> None:
+async def safe_answer(query, toast: str | None = None) -> None:
     """Answer callback queries safely (ignore 'too old' errors)."""
     try:
-        await query.answer()
+        await query.answer(text=toast)
     except BadRequest as e:
         # Happens if callback is too old; don't crash the handler
         logger.warning(f"Callback answer failed: {e}")
     except Exception as e:
         logger.warning(f"Callback answer error: {e}")
+
+
+async def show_typing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the 'typing...' indicator so long screens feel alive."""
+    try:
+        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+    except Exception as e:
+        logger.warning(f"Could not send typing action: {e}")
 
 async def safe_delete_message(bot, chat_id: int, message_id: int | None) -> None:
     """Delete message if it exists; ignore errors."""
@@ -62,13 +66,101 @@ async def safe_delete_message(bot, chat_id: int, message_id: int | None) -> None
 async def clear_current_screen(update: Update, context: ContextTypes.DEFAULT_TYPE, keep_message_id: int | None = None) -> None:
     """Delete current screen message unless it should be kept."""
     user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+    extra_id = context.user_data.pop(f'screen_extra_{user_id}', None)
+    if extra_id and extra_id != keep_message_id:
+        await safe_delete_message(context.bot, chat_id, extra_id)
     current_id = context.user_data.get(f'current_screen_{user_id}')
     if current_id and current_id != keep_message_id:
-        await safe_delete_message(context.bot, update.effective_chat.id, current_id)
+        await safe_delete_message(context.bot, chat_id, current_id)
     if keep_message_id:
         context.user_data[f'current_screen_{user_id}'] = keep_message_id
     else:
         context.user_data.pop(f'current_screen_{user_id}', None)
+
+
+async def send_cached_photo(context: ContextTypes.DEFAULT_TYPE, path: str, **kwargs):
+    """Send a PNG as a photo. Upload it once, then reuse Telegram's file_id.
+
+    Without this every screen re-compressed and re-uploaded the picture.
+    """
+    key = f"file_id:{path}"
+    cached = context.bot_data.get(key)
+    if cached:
+        try:
+            return await context.bot.send_photo(photo=cached, **kwargs)
+        except BadRequest as e:
+            logger.warning("Cached photo %s rejected, uploading again: %s", path, e)
+            context.bot_data.pop(key, None)
+    photo_path, photo_bytes = C.prepare_photo_jpeg(path)
+    if not photo_bytes:
+        raise FileNotFoundError(photo_path)
+    msg = await context.bot.send_photo(
+        photo=InputFile(photo_bytes, filename=os.path.basename(photo_path) + ".jpg"),
+        read_timeout=120,
+        write_timeout=120,
+        **kwargs,
+    )
+    if msg.photo:
+        context.bot_data[key] = msg.photo[-1].file_id
+    return msg
+
+
+async def send_screen_photo(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    filename: str,
+    caption: str,
+    reply_markup: InlineKeyboardMarkup,
+    caption_fallback: str | None = None,
+    reply_markup_fallback: InlineKeyboardMarkup | None = None,
+) -> None:
+    """Attach a materials PNG to the current screen. Long texts go under the photo."""
+    import re
+
+    user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+    photo_path = C.screen_photo(filename)
+
+    async def _send(text: str, markup: InlineKeyboardMarkup):
+        plain = re.sub(r"<[^>]+>", "", text)
+        if len(plain) <= 1024:
+            return await send_cached_photo(
+                context,
+                photo_path,
+                chat_id=chat_id,
+                caption=text,
+                reply_markup=markup,
+            )
+        extra = await send_cached_photo(context, photo_path, chat_id=chat_id)
+        context.user_data[f'screen_extra_{user_id}'] = extra.message_id
+        return await context.bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            reply_markup=markup,
+        )
+
+    try:
+        msg = await _send(caption, reply_markup)
+    except Exception:
+        logger.warning("Could not send screen photo %s with primary caption", photo_path, exc_info=True)
+        if caption_fallback is not None:
+            try:
+                msg = await _send(caption_fallback, reply_markup_fallback or reply_markup)
+            except Exception:
+                logger.exception("Could not send screen photo %s with fallback caption", photo_path)
+                msg = await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=caption_fallback,
+                    reply_markup=reply_markup_fallback or reply_markup,
+                )
+        else:
+            msg = await context.bot.send_message(
+                chat_id=chat_id,
+                text=caption,
+                reply_markup=reply_markup,
+            )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 async def send_new_screen_text(
     update: Update,
@@ -118,6 +210,8 @@ async def upsert_photo_menu(
             photo=cached_file_id,
             caption=caption,
             reply_markup=reply_markup,
+            read_timeout=120,
+            write_timeout=120,
         )
         context.user_data[key] = msg.message_id
         return msg.message_id
@@ -129,6 +223,8 @@ async def upsert_photo_menu(
                 photo=img_file,
                 caption=caption,
                 reply_markup=reply_markup,
+                read_timeout=120,
+                write_timeout=120,
             )
         context.user_data[key] = msg.message_id
         if msg.photo:
@@ -136,7 +232,11 @@ async def upsert_photo_menu(
         return msg.message_id
 
     logger.error(f"Menu image NOT FOUND: {photo_path}")
-    msg = await update.effective_message.reply_text(caption, reply_markup=reply_markup)
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=caption,
+        reply_markup=reply_markup,
+    )
     context.user_data[key] = msg.message_id
     return msg.message_id
 
@@ -149,135 +249,44 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, fro
     
     # Create inline keyboard with buttons
     keyboard = [
+        [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
         [InlineKeyboardButton("Отзывы ⭐️", callback_data=C.CB_REVIEWS)],
-        [
-            InlineKeyboardButton("Наши уроки ✍️", callback_data=C.CB_LESSONS),
-            InlineKeyboardButton("Преподаватели 🧑‍🏫", callback_data=C.CB_TEACHERS)
-        ],
+        [InlineKeyboardButton("Наши уроки ✍️", callback_data=C.CB_LESSONS)],
         [InlineKeyboardButton("Полезные материалы 📝", callback_data=C.CB_MATERIALS)],
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data=C.CB_FREE_LESSON)],
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
         [InlineKeyboardButton("Задать вопрос ✏️", callback_data=C.CB_ASK_QUESTION)],
-        [InlineKeyboardButton("О нас 🛋️", callback_data=C.CB_ABOUT)]
+        [InlineKeyboardButton(C.BTN_ABOUT, callback_data=C.CB_ABOUT)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    chat_id = update.effective_chat.id
-    bot = context.bot
     user_id = update.effective_user.id
     
     # Delete current screen if navigating from callback (keep chat clean)
     if from_callback:
+        await delete_all_menus(update, context)
         await clear_current_screen(update, context)
-    
-    # OPTIMIZED: Check preloaded file_id first, then cached
-    cached_file_id = PRELOADED_FILES.get('main_menu') or context.bot_data.get(f"file_id:{MAIN_MENU_IMAGE_PATH}")
-    
-    try:
-        sent_msg = None
-        if cached_file_id:
-            # Use cached file_id (INSTANT! < 0.5s)
-            if from_callback:
-                sent_msg = await bot.send_photo(
-                    chat_id=chat_id,
-                    photo=cached_file_id,
-                    caption=message_text,
-                    reply_markup=reply_markup
-                )
-            else:
-                sent_msg = await update.message.reply_photo(
-                    photo=cached_file_id,
-                    caption=message_text,
-                    reply_markup=reply_markup
-                )
-        elif os.path.exists(MAIN_MENU_IMAGE_PATH):
-            # First time - upload photo and cache file_id
-            logger.info(f"Uploading main menu photo for first time: {MAIN_MENU_IMAGE_PATH}")
-            with open(MAIN_MENU_IMAGE_PATH, "rb") as img_file:
-                if from_callback:
-                    sent_msg = await bot.send_photo(
-                        chat_id=chat_id,
-                        photo=img_file,
-                        caption=message_text,
-                        reply_markup=reply_markup
-                    )
-                else:
-                    sent_msg = await update.message.reply_photo(
-                        photo=img_file,
-                        caption=message_text,
-                        reply_markup=reply_markup
-                    )
-            # Cache the file_id for instant future use
-            if sent_msg and sent_msg.photo:
-                context.bot_data[f"file_id:{MAIN_MENU_IMAGE_PATH}"] = sent_msg.photo[-1].file_id
-                logger.info(f"Cached file_id for {MAIN_MENU_IMAGE_PATH}")
-        else:
-            # Fallback to text if photo not found
-            logger.warning(f"Main menu photo not found: {MAIN_MENU_IMAGE_PATH}")
-            if from_callback:
-                sent_msg = await bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup)
-            else:
-                sent_msg = await update.message.reply_text(message_text, reply_markup=reply_markup)
-        
-        # Save the main menu message to current screen
-        if sent_msg:
-            context.user_data[f'current_screen_{user_id}'] = sent_msg.message_id
-    except Exception as e:
-        logger.error(f"Error sending main menu: {e}", exc_info=True)
-        # Emergency fallback to text
-        if from_callback:
-            await bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup)
-        else:
-            await update.message.reply_text(message_text, reply_markup=reply_markup)
+
+    context.user_data.pop(f'consult_origin_{user_id}', None)
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_MAIN_MENU,
+        message_text,
+        reply_markup,
+    )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /start is issued."""
-    user_id = update.effective_user.id
-    
-    # Check if user has already passed subscription check
-    if context.user_data.get(f'verified_{user_id}', False):
-        # User already verified, show main menu
-        await show_main_menu(update, context, from_callback=False)
-        return
-    
-    # User hasn't been verified yet, show subscription check
-    message_text = T.start_unverified()
-    
-    # Create inline keyboard with buttons
-    keyboard = [
-        [InlineKeyboardButton("📚 USCHOOL English", url=f"https://t.me/{CHANNEL_ENGLISH[1:]}")],
-        [InlineKeyboardButton("✅ Я подписан!", callback_data=C.CB_CHECK_SUBSCRIPTION)]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send video with caption and buttons
-    try:
-        if os.path.exists(WELCOME_VIDEO_PATH):
-            # Send file directly without reading into memory (more efficient)
-            with open(WELCOME_VIDEO_PATH, 'rb') as video_file:
-                await update.message.reply_video(
-                    video=video_file,
-                    caption=message_text,
-                    reply_markup=reply_markup
-                )
-        else:
-            # Fallback to text if video not found
-            logger.warning(f"Video file not found: {WELCOME_VIDEO_PATH}")
-            await update.message.reply_text(
-                message_text,
-                reply_markup=reply_markup
-            )
-    except Exception as e:
-        logger.error(f"Error sending video: {e}", exc_info=True)
-        # Fallback to text message if video fails
-        await update.message.reply_text(
-            message_text,
-            reply_markup=reply_markup
-        )
+    await show_typing(update, context)
+    await show_main_menu(update, context, from_callback=False)
 
 
 async def check_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Check if user is subscribed to USCHOOL English channel."""
+    """Check if user is subscribed to USCHOOL English channel.
+
+    Dormant: no button leads here and the handler is not registered in main().
+    Kept so the subscription gate can be switched back on.
+    """
     query = update.callback_query
     await safe_answer(query)
     
@@ -328,31 +337,212 @@ async def check_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await safe_edit_or_reply(query, message_text, reply_markup=reply_markup)
 
 
-async def show_reviews(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Show reviews page with buttons."""
-    query = update.callback_query
-    await safe_answer(query)
+def reviews_keyboard(index: int) -> InlineKeyboardMarkup:
+    """Carousel controls plus the call-to-action buttons under every slide."""
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(C.BTN_REVIEW_PREV, callback_data=C.CB_REVIEW_PREV),
+            InlineKeyboardButton(R.counter_label(index), callback_data=C.CB_REVIEW_COUNTER),
+            InlineKeyboardButton(C.BTN_REVIEW_NEXT, callback_data=C.CB_REVIEW_NEXT),
+        ],
+        [InlineKeyboardButton(C.BTN_ALL_REVIEWS, url=C.REVIEWS_URL)],
+        [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_JOIN)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
+    ])
 
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
-    
-    message_text = (
-        "Здесь ты можешь прочитать отзывы о нашей работе👇\n\n"
-        "И сразу, вдохновившись ими, записаться на бесплатное занятие! ❤️"
-    )
-    
-    # Create inline keyboard with buttons
-    keyboard = [
-        [InlineKeyboardButton("Читать отзывы 📝", url="https://telegra.ph/Samye-chestnye-otzyvy-ot-samyh-luchshih-uchenikov-01-12")],
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data="join")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send reviews message and save to current screen
+
+# A review video is uploaded from disk the first time. 30s is not enough for that.
+_REVIEW_VIDEO_TIMEOUT = {
+    "read_timeout": 180,
+    "write_timeout": 180,
+    "connect_timeout": 20,
+    "pool_timeout": 10,
+}
+
+
+_PREMIUM_EMOJI_REJECTED = "review_premium_emoji_rejected"
+
+
+def review_caption(context: ContextTypes.DEFAULT_TYPE, slide: R.ReviewSlide) -> str:
+    """Premium caption until Telegram rejects it once, then always the plain one.
+
+    Without this every send tried the premium caption first, and a video
+    was uploaded twice: once rejected, once with the plain emoji.
+    """
+    if context.bot_data.get(_PREMIUM_EMOJI_REJECTED) == R.REVIEW_STAR_EMOJI_ID:
+        return slide.caption_plain
+    return slide.caption
+
+
+def cache_slide_file_id(context: ContextTypes.DEFAULT_TYPE, slide: R.ReviewSlide, msg) -> None:
+    """Remember Telegram's file_id so the next slide flip is instant."""
+    if slide.kind == "video" and msg.video:
+        context.bot_data[f"file_id:{slide.path}"] = msg.video.file_id
+    elif slide.kind == "photo" and msg.photo:
+        context.bot_data[f"file_id:{slide.path}"] = msg.photo[-1].file_id
+
+
+async def send_review_slide(update: Update, context: ContextTypes.DEFAULT_TYPE, index: int) -> None:
+    """Send a carousel slide as a new message."""
     user_id = update.effective_user.id
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+    chat_id = update.effective_chat.id
+    bot = context.bot
+
+    index = R.normalize(index)
+    slide = R.get(index)
+    reply_markup = reviews_keyboard(index)
+    msg = None
+
+    async def _send(caption: str):
+        cached_file_id = context.bot_data.get(f"file_id:{slide.path}")
+        if cached_file_id:
+            if slide.kind == "video":
+                return await bot.send_video(
+                    chat_id=chat_id, video=cached_file_id,
+                    caption=caption, reply_markup=reply_markup,
+                )
+            return await bot.send_photo(
+                chat_id=chat_id, photo=cached_file_id,
+                caption=caption, reply_markup=reply_markup,
+            )
+        if not os.path.exists(slide.path):
+            logger.warning(
+                "Review media not found: %s (looked in %s)",
+                slide.path,
+                os.path.abspath(slide.path),
+            )
+            return await bot.send_message(chat_id=chat_id, text=caption, reply_markup=reply_markup)
+        with open(slide.path, "rb") as media_file:
+            if slide.kind == "video":
+                size = os.path.getsize(slide.path)
+                logger.info("Uploading review video %s (%s bytes)", slide.path, size)
+                sent = await bot.send_video(
+                    chat_id=chat_id,
+                    video=InputFile(media_file, filename=os.path.basename(slide.path)),
+                    caption=caption,
+                    reply_markup=reply_markup,
+                    supports_streaming=True,
+                    **_REVIEW_VIDEO_TIMEOUT,
+                )
+            else:
+                sent = await bot.send_photo(
+                    chat_id=chat_id, photo=media_file,
+                    caption=caption, reply_markup=reply_markup,
+                )
+        cache_slide_file_id(context, slide, sent)
+        return sent
+
+    caption = review_caption(context, slide)
+    try:
+        try:
+            msg = await _send(caption)
+        except BadRequest as e:
+            if caption == slide.caption_plain:
+                raise
+            # Usually the premium emoji: the bot is not allowed to use it. Remember that.
+            logger.warning("Review slide %s rejected, retrying with a plain emoji: %s", index, e)
+            context.bot_data[_PREMIUM_EMOJI_REJECTED] = R.REVIEW_STAR_EMOJI_ID
+            msg = await _send(slide.caption_plain)
+    except Exception as e:
+        logger.error(f"Error sending review slide {index}: {e}", exc_info=True)
+        msg = await bot.send_message(chat_id=chat_id, text=slide.caption_plain, reply_markup=reply_markup)
+
+    if msg:
+        context.user_data[f'reviews_menu_{user_id}'] = msg.message_id
+        context.user_data[f'review_index_{user_id}'] = index
+
+
+async def show_reviews(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Open the reviews carousel on the first slide."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_REVIEWS)
+
+    await delete_all_menus(update, context)
+    await clear_current_screen(update, context)
+
+    remember_section(context, update.effective_user.id, C.CB_REVIEWS)
+    await send_review_slide(update, context, 0)
+
+
+async def flip_review(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Swap the media in place so the carousel does not spam the chat."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_REVIEWS)
+
+    user_id = update.effective_user.id
+    step = 1 if query.data == C.CB_REVIEW_NEXT else -1
+    index = R.normalize(context.user_data.get(f'review_index_{user_id}', 0) + step)
+    slide = R.get(index)
+    reply_markup = reviews_keyboard(index)
+
+    cached_file_id = context.bot_data.get(f"file_id:{slide.path}")
+    media_source = cached_file_id
+    media_file = None
+    if media_source is None:
+        if not os.path.exists(slide.path):
+            logger.warning(
+                "Review media not found: %s (looked in %s)",
+                slide.path,
+                os.path.abspath(slide.path),
+            )
+            # Replace the slide, don't stack a new one under it.
+            await safe_delete_message(context.bot, update.effective_chat.id, query.message.message_id)
+            await send_review_slide(update, context, index)
+            return
+        media_file = open(slide.path, "rb")
+        media_source = (
+            InputFile(media_file, filename=os.path.basename(slide.path))
+            if slide.kind == "video"
+            else media_file
+        )
+
+    try:
+        if slide.kind == "video":
+            if not cached_file_id:
+                logger.info(
+                    "Uploading review video %s (%s bytes)",
+                    slide.path,
+                    os.path.getsize(slide.path),
+                )
+            media = InputMediaVideo(
+                media=media_source,
+                caption=review_caption(context, slide),
+                supports_streaming=True,
+            )
+            edit_timeout = _REVIEW_VIDEO_TIMEOUT
+        else:
+            media = InputMediaPhoto(media=media_source, caption=review_caption(context, slide))
+            edit_timeout = {}
+        msg = await query.edit_message_media(
+            media=media,
+            reply_markup=reply_markup,
+            **edit_timeout,
+        )
+        if not cached_file_id and hasattr(msg, "message_id"):
+            cache_slide_file_id(context, slide, msg)
+        context.user_data[f'review_index_{user_id}'] = index
+    except Exception as e:
+        logger.warning(f"Could not edit review media, resending: {e}")
+        await safe_delete_message(context.bot, update.effective_chat.id, query.message.message_id)
+        await send_review_slide(update, context, index)
+    finally:
+        if media_file:
+            media_file.close()
+
+
+async def handle_review_counter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The counter in the middle of the row is a label, not a real button."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    index = context.user_data.get(f'review_index_{user_id}', 0)
+    await safe_answer(query, f"Отзыв {R.counter_label(index)} ⭐️")
+
+
+async def reset_screens(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Wipe whatever is on screen: plain screens, photo menus and carousel slides."""
+    await delete_all_menus(update, context)
+    await clear_current_screen(update, context)
 
 
 async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -360,23 +550,23 @@ async def show_ask_question(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     query = update.callback_query
     await safe_answer(query)
 
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
 
     user_id = update.effective_user.id
 
-    message_text = (
-        "Мы разместили ответы на самые частые вопросы на нашем сайте 👈\n\n"
-        "Если же вы не смогли найти свой вопрос, <b>нажмите на кнопку ниже</b> и напишите свой вопрос!\n"
-        "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
-    )
+    message_text = T.ask_question_page()
 
     keyboard = [
-        [InlineKeyboardButton("Задать свой вопрос!", callback_data="ask_question_write")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")],
+        [InlineKeyboardButton("Задать свой вопрос!", callback_data=C.CB_ASK_QUESTION_WRITE)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
+    msg = await query.message.reply_text(
+        message_text,
+        reply_markup=reply_markup,
+        disable_web_page_preview=True,
+    )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
@@ -390,11 +580,8 @@ async def start_ask_question_write(update: Update, context: ContextTypes.DEFAULT
     user_id = update.effective_user.id
     context.user_data[f'awaiting_question_{user_id}'] = True
 
-    message_text = (
-        "Напишите ваш вопрос одним сообщением в этот чат.\n\n"
-        "<i>Мы свяжемся с вами в течение получаса ✏️</i>"
-    )
-    keyboard = [[InlineKeyboardButton("Домой 🏠", callback_data="home")]]
+    message_text = T.ask_question_prompt()
+    keyboard = [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
     msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
@@ -418,34 +605,34 @@ async def handle_user_question_message(update: Update, context: ContextTypes.DEF
 
     context.user_data.pop(f'awaiting_question_{user_id}', None)
 
-    username = f"@{user.username}" if user.username else "Нет username"
-    first_name = user.first_name if user.first_name else "Не указано"
-    last_name = user.last_name if user.last_name else "Не указано"
-    language = user.language_code if user.language_code else "Не указан"
-
-    admin_message = (
-        "❓ <b>НОВЫЙ ВОПРОС ОТ ПОЛЬЗОВАТЕЛЯ</b>\n\n"
-        f"<b>User ID:</b> <code>{user_id}</code>\n"
-        f"<b>Username:</b> {username}\n"
-        f"<b>Имя:</b> {first_name}\n"
-        f"<b>Фамилия:</b> {last_name}\n"
-        f"<b>Язык:</b> {language}\n\n"
-        f"<b>Вопрос:</b>\n{question_text}\n\n"
-        f"<i>Профиль:</i> tg://user?id={user_id}"
+    admin_message = T.admin_question_message(
+        user_id=user_id,
+        username=f"@{user.username}" if user.username else "Нет username",
+        first_name=user.first_name or "Не указано",
+        last_name=user.last_name or "Не указано",
+        language=user.language_code or "Не указан",
+        question_text=question_text,
+        profile_hint=f"tg://user?id={user_id}",
     )
-
-    if ADMIN_ID:
-        try:
-            await context.bot.send_message(chat_id=ADMIN_ID, text=admin_message)
-        except Exception as e:
-            logger.error(f"❌ Failed to send question to admin: {e}", exc_info=True)
+    await notify_telegram_admin(context, admin_message)
 
     await send_new_screen_text(
         update,
         context,
-        "Спасибо! Мы получили ваш вопрос и свяжемся с вами в течение получаса ✏️",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Домой 🏠", callback_data="home")]]),
+        T.ask_question_thanks(),
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]),
     )
+
+
+async def cancel_question_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Any button except «Задать свой вопрос!» means the user moved on.
+
+    Runs before the real button handler (group -1), so the next text message
+    is not sent to the admin as a question by mistake.
+    """
+    query = update.callback_query
+    if query and query.data != C.CB_ASK_QUESTION_WRITE and update.effective_user:
+        context.user_data.pop(f'awaiting_question_{update.effective_user.id}', None)
 
 
 async def handle_home(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -463,39 +650,347 @@ async def handle_join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await show_free_consultation(update, context)
 
 
+def remember_section(context: ContextTypes.DEFAULT_TYPE, user_id: int, section: str) -> None:
+    """Remember the screen the user came from so 'Назад' can walk back to it."""
+    context.user_data[f'consult_origin_{user_id}'] = section
+
+
+def remember_schedule_origin(context: ContextTypes.DEFAULT_TYPE, user_id: int, section: str) -> None:
+    """Remember which screen opened the schedule, so its 'Назад' returns there."""
+    context.user_data[f'schedule_origin_{user_id}'] = section
+
+
+def course_ege_keyboard() -> InlineKeyboardMarkup:
+    """Buttons under the ЕГЭ tariff text. Emoji on these two sits after the words."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(C.BTN_CHOOSE_TARIFF, callback_data=C.CB_CHOOSE_TARIFF)],
+            [InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)],
+            [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+            [
+                InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_COURSE),
+                InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+            ],
+        ]
+    )
+
+
+def tariff_choice_keyboard(*, custom_emoji: bool = True) -> InlineKeyboardMarkup:
+    """Replaces the ЕГЭ buttons in place. The message text stays as it is."""
+    if custom_emoji:
+        standard = InlineKeyboardButton(
+            "Стандарт",
+            callback_data=C.CB_TARIFF_STANDARD,
+            icon_custom_emoji_id=C.EMOJI_BTN_TARIFF_STANDARD,
+        )
+        pro = InlineKeyboardButton(
+            "Про",
+            callback_data=C.CB_TARIFF_PRO,
+            icon_custom_emoji_id=C.EMOJI_BTN_TARIFF_PRO,
+        )
+        vip = InlineKeyboardButton(
+            "VIP",
+            callback_data=C.CB_TARIFF_VIP,
+            icon_custom_emoji_id=C.EMOJI_BTN_TARIFF_VIP,
+        )
+    else:
+        standard = InlineKeyboardButton(C.BTN_TARIFF_STANDARD, callback_data=C.CB_TARIFF_STANDARD)
+        pro = InlineKeyboardButton(C.BTN_TARIFF_PRO, callback_data=C.CB_TARIFF_PRO)
+        vip = InlineKeyboardButton(C.BTN_TARIFF_VIP, callback_data=C.CB_TARIFF_VIP)
+    return InlineKeyboardMarkup(
+        [
+            [standard],
+            [pro],
+            [vip],
+            [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_TARIFF_BACK)],
+        ]
+    )
+
+
+async def show_course_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Ask which exam the user is preparing for before signing up for a course."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_COURSE)
+
+    await reset_screens(update, context)
+
+    user_id = update.effective_user.id
+    keyboard = [
+        [
+            InlineKeyboardButton(C.BTN_EGE, callback_data=C.CB_COURSE_EGE),
+            InlineKeyboardButton(C.BTN_OGE, callback_data=C.CB_COURSE_OGE),
+            InlineKeyboardButton(C.BTN_OLYMP, callback_data=C.CB_COURSE_OLYMP),
+        ],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
+    ]
+
+    msg = await query.message.reply_text(T.course_menu(), reply_markup=InlineKeyboardMarkup(keyboard))
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_stub(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    section: str,
+    back_callback: str,
+) -> None:
+    """Placeholder screen for sections whose content is not written yet."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_SOON)
+
+    await reset_screens(update, context)
+    await show_typing(update, context)
+
+    user_id = update.effective_user.id
+    keyboard = [
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [
+            InlineKeyboardButton(C.BTN_BACK, callback_data=back_callback),
+            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+        ],
+    ]
+
+    msg = await query.message.reply_text(T.coming_soon(section), reply_markup=InlineKeyboardMarkup(keyboard))
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_course_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """ЕГЭ tariff page. Custom emoji need Premium on the bot owner's account."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_COURSE)
+
+    await reset_screens(update, context)
+    await show_typing(update, context)
+
+    user_id = update.effective_user.id
+    remember_section(context, user_id, C.CB_COURSE_EGE)
+    remember_schedule_origin(context, user_id, C.CB_COURSE_EGE)
+    try:
+        msg = await query.message.reply_text(
+            T.course_ege_page(),
+            reply_markup=course_ege_keyboard(),
+        )
+    except BadRequest as e:
+        logger.warning("ЕГЭ page with custom emoji was rejected, sending fallback: %s", e)
+        msg = await query.message.reply_text(
+            T.course_ege_page(for_max=True),
+            reply_markup=course_ege_keyboard(),
+        )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_course_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Подготовка к ОГЭ", C.CB_COURSE)
+
+
+async def show_course_olymp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Подготовка к олимпиадам", C.CB_COURSE)
+
+
+async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await safe_answer(query)
+
+    await reset_screens(update, context)
+    await show_typing(update, context)
+
+    user_id = update.effective_user.id
+    back = context.user_data.get(f'schedule_origin_{user_id}', C.CB_LESSONS)
+    remember_section(context, user_id, C.CB_SCHEDULE)
+    keyboard = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+            [
+                InlineKeyboardButton(C.BTN_BACK, callback_data=back),
+                InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+            ],
+        ]
+    )
+    caption = T.schedule_page()
+    photo_path = C.general_schedule_photo()
+    chat_id = update.effective_chat.id
+    try:
+        msg = await send_cached_photo(
+            context,
+            photo_path,
+            chat_id=chat_id,
+            caption=caption,
+            reply_markup=keyboard,
+        )
+    except Exception:
+        logger.exception("Could not send general schedule photo %s", photo_path)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=caption,
+            reply_markup=keyboard,
+        )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def _swap_reply_markup(query, reply_markup: InlineKeyboardMarkup, fallback: InlineKeyboardMarkup) -> None:
+    """Change only the buttons on the current message."""
+    try:
+        await query.edit_message_reply_markup(reply_markup=reply_markup)
+    except BadRequest as e:
+        logger.warning("Custom button emoji was rejected, swapping plain buttons: %s", e)
+        try:
+            await query.edit_message_reply_markup(reply_markup=fallback)
+        except BadRequest as fallback_error:
+            logger.warning("Could not swap buttons: %s", fallback_error)
+
+
+async def show_choose_tariff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Keep the tariff text and show Standard / Pro / VIP instead."""
+    query = update.callback_query
+    await safe_answer(query)
+    await _swap_reply_markup(
+        query,
+        tariff_choice_keyboard(custom_emoji=True),
+        tariff_choice_keyboard(custom_emoji=False),
+    )
+
+
+async def hide_tariff_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Return the original buttons under the same tariff message."""
+    query = update.callback_query
+    await safe_answer(query)
+    await _swap_reply_markup(query, course_ege_keyboard(), course_ege_keyboard())
+
+
+def tariff_detail_keyboard() -> InlineKeyboardMarkup:
+    """Under the schedule: sign up, then back to the tariff list and home."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(C.BTN_TARIFF_SIGNUP, callback_data=C.CB_TARIFF_SIGNUP)],
+            [
+                InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_TARIFF_DETAIL_BACK),
+                InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+            ],
+        ]
+    )
+
+
+async def _send_ege_tariff_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the ЕГЭ text again with Стандарт / Про / VIP buttons."""
+    await clear_current_screen(update, context)
+    chat_id = update.effective_chat.id
+    user_id = update.effective_user.id
+    try:
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=T.course_ege_page(),
+            reply_markup=tariff_choice_keyboard(custom_emoji=True),
+        )
+    except BadRequest as e:
+        logger.warning("ЕГЭ tariff list with custom emoji was rejected: %s", e)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=T.course_ege_page(for_max=True),
+            reply_markup=tariff_choice_keyboard(custom_emoji=False),
+        )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the tariff schedule. Signing up happens on the next button."""
+    query = update.callback_query
+    await safe_answer(query)
+
+    user_id = update.effective_user.id
+    tariff = {
+        C.CB_TARIFF_STANDARD: "Стандарт",
+        C.CB_TARIFF_PRO: "Про",
+        C.CB_TARIFF_VIP: "VIP",
+    }.get(query.data, "Стандарт")
+    context.user_data[f'chosen_tariff_{user_id}'] = tariff
+    photo_path = C.tariff_schedule_photo(tariff)
+    caption = T.tariff_schedule_caption(tariff)
+
+    await clear_current_screen(update, context)
+    keyboard = tariff_detail_keyboard()
+    chat_id = update.effective_chat.id
+    try:
+        msg = await send_cached_photo(
+            context,
+            photo_path,
+            chat_id=chat_id,
+            caption=caption,
+            reply_markup=keyboard,
+        )
+    except Exception:
+        logger.exception("Could not send tariff schedule photo %s", photo_path)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=caption,
+            reply_markup=keyboard,
+        )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def handle_tariff_detail_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Leave the schedule and return to Стандарт / Про / VIP."""
+    query = update.callback_query
+    await safe_answer(query)
+    await _send_ege_tariff_list(update, context)
+
+
+async def handle_tariff_signup(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The schedule's sign-up button is what notifies the admin."""
+    query = update.callback_query
+    await safe_answer(query)
+
+    user = update.effective_user
+    user_id = user.id
+    tariff = context.user_data.get(f'chosen_tariff_{user_id}', "Не указан")
+    username = f"@{user.username}" if user.username else "Нет username"
+    await notify_telegram_admin(
+        context,
+        T.admin_course_booking_message(
+            user_id=user_id,
+            username=username,
+            first_name=user.first_name or "Не указано",
+            last_name=user.last_name or "Не указано",
+            language=user.language_code or "Не указан",
+            profile_hint=f"tg://user?id={user_id}",
+            tariff=tariff,
+        ),
+    )
+
+    await clear_current_screen(update, context)
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=T.course_booking_thanks(MANAGER_CONTACT),
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
+        ),
+    )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
 async def show_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show lessons/classes information."""
     query = update.callback_query
     await safe_answer(query)
     
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
+    await show_typing(update, context)
     
     user_id = update.effective_user.id
-    
-    message_text = (
-        "<b>Наши уроки создаются с упором на лучший результат 🚀</b>\n\n"
-        "Забудь про нудные занятия, ощущение неэффективности и скуку. "
-        "<i>Ты привык к тому, что подготовка к экзаменам - это лишь нарешивание заданий,</i> "
-        "но в <b><i>USCHOOL</i></b> мы:\n\n"
-        "- проводим интерактивные занятия, где каждый имеет шанс проявить себя  🙌🏻\n\n"
-        "- готовим интересные материалы по которым НЕ скучно заниматься 📝\n\n"
-        "- предоставляем доступ к авторской теории, составленной до мельчайших подробностей 📚\n\n"
-        "- 24/7 отвечаем на твои вопросы и помогаем наверстать и лучше понять темы 🧑‍🏫\n\n"
-        "<b>Кстати, это все мы показываем и рассказываем на бесплатной консультации </b>👇"
-    )
-    
-    # Create keyboard with buttons
+    remember_section(context, user_id, C.CB_LESSONS)
+    remember_schedule_origin(context, user_id, C.CB_LESSONS)
     keyboard = [
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data="free_lesson")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton(C.BTN_COURSE, callback_data=C.CB_COURSE)],
+        [InlineKeyboardButton(C.BTN_SCHEDULE, callback_data=C.CB_SCHEDULE)],
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send message and save to current screen
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    logger.info("✅ Lessons page sent")
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_LESSONS,
+        T.lessons_page(),
+        InlineKeyboardMarkup(keyboard),
+    )
 
 
 async def show_free_consultation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -503,34 +998,23 @@ async def show_free_consultation(update: Update, context: ContextTypes.DEFAULT_T
     query = update.callback_query
     await safe_answer(query)
     
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
+    await show_typing(update, context)
     
     user_id = update.effective_user.id
-    
-    message_text = (
-        "<b>Сколько стоят занятия? Как записаться? В какое время и как часто проходят уроки?</b>\n\n"
-        "Мы понимаем - <i>у вас много вопросов</i>. Специально для этого у нас доступна <b>бесплатная консультация</b>, где:\n\n"
-        "<i>→ мы пообщаемся в дружеской атмосфере и обсудим все ваши вопросы 🤔\n\n"
-        "→ порешаем интересные задания и оценим ваш уровень 😉\n\n"
-        "→ расскажем о всех плюшках и бонусах 🌟\n\n"
-        "→ распределим в группу с нашими самыми лучшими учениками 🥇</i>\n\n"
-        "И, еще раз, мы с тобой ради результата, не денег\n"
-        "Никаких продаж, помни это!\n\n"
-        "<b>Выбирай свободное время 👇</b>"
-    )
-    
-    # Create keyboard with time selection buttons (placeholder for now)
+    back_callback = context.user_data.get(f'consult_origin_{user_id}', C.CB_HOME)
     keyboard = [
-        [InlineKeyboardButton("Выбрать время ✏️", callback_data="book_consultation")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton("Выбрать время ✏️", callback_data=C.CB_BOOK_CONSULTATION)],
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=back_callback)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send message and save to current screen
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    logger.info("✅ Free consultation page sent")
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_CONSULTATION,
+        T.free_consultation_page(),
+        InlineKeyboardMarkup(keyboard),
+    )
 
 
 async def show_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -538,46 +1022,67 @@ async def show_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     query = update.callback_query
     await safe_answer(query)
     
-    # Delete current screen to keep chat clean
-    await clear_current_screen(update, context)
+    await reset_screens(update, context)
+    await show_typing(update, context)
     
     user_id = update.effective_user.id
-    
-    message_text = (
-        "<b>НЕ ОЧЕРЕДНАЯ ОНЛАЙН-ШКОЛА</b> ❌\n\n"
-        "Об этом трубит каждый, кому не лень, но мы не будем говорить, мы покажем:\n\n"
-        "- никаких групп по 50 человек, <i>мы фокусируемся на результате</i>, поэтому в самом начале нашего пути вы проходите <b>тестирование</b>, после которого мы определяем вас в <i>персональную группу от 3 до 7 человек под ваш уровень!</i> 🏠\n\n"
-        "- у нас нет <i>неопытных кураторов и долгих ответов в течение нескольких дней</i>. Для разбора вашего вопроса с вами <b>ЛИЧНО</b> связывается учитель и, основываясь на ваших знаниях, объясняет темы, с которыми у вас возникают трудности 🧑‍🏫\n\n"
-        "- вы не стоите на месте и <b>САМИ</b> видите прогресс. Каждый месяц вы имеете право написать тест и перейти на уровень выше в <i>более сильную группу</i> 😉\n\n"
-        "<b>Как проходят наши занятия? 😲</b>\n\n"
-        "Мы работаем онлайн, в группах от <b>3 до 7 человек</b>. Группы формируем по уровню - можешь прийти как с А1, так и с В1📚\n\n"
-        "Занятие длится 1-1.5 часа и проходит на интерактивной доске — мы создаем материалы так, чтобы <b>максимально разнообразить процесс обучения</b> 😇\n\n"
-        "После каждого занятия вы получаете <b>конспект</b>, а также <b>домашнее задание</b>, специально подготовленное под ваши нужды 📝\n\n"
-        "<b>БОЛЕЕ ТОГО</b> 👇\n\n"
-        "Мы практикуем все части экзамена. Но не по шаблону <i>\"сегодня аудирование, завтра чтение\"</i>. Мы смотрим, где у тебя проблемы, и фокусируемся на них. Если западает грамматика — больше времени на неё. Если writing — разбираем структуру и типичные ошибки 📝\n\n"
-        "Раз в месяц проводим <i>memory training</i> - отдельное занятие, где учим запоминать слова и конструкции быстрее. Мнемоника, техники повторения, всё что работает. Потому что мы понимаем, что учить по 50 слов в неделю - это <b>ад</b>, если делать это в лоб 😔"
-    )
-    
-    # Create keyboard with buttons
+    remember_section(context, user_id, C.CB_ABOUT)
     keyboard = [
-        [InlineKeyboardButton("🫶 Бесплатная консультация 🫶", callback_data="free_lesson")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]
     ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send message and save to current screen
-    msg = await query.message.reply_text(message_text, reply_markup=reply_markup)
-    context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    logger.info("✅ About page sent")
+    await send_screen_photo(
+        update,
+        context,
+        C.PHOTO_ABOUT,
+        T.about_page(),
+        InlineKeyboardMarkup(keyboard),
+    )
 
 
 async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Ask for the exam profile before showing the actual materials."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_MATERIALS)
+
+    await reset_screens(update, context)
+
+    user_id = update.effective_user.id
+    keyboard = [
+        [
+            InlineKeyboardButton(C.BTN_EGE, callback_data=C.CB_MATERIALS_EGE),
+            InlineKeyboardButton(C.BTN_OGE, callback_data=C.CB_MATERIALS_OGE),
+            InlineKeyboardButton(C.BTN_OLYMP, callback_data=C.CB_MATERIALS_OLYMP),
+        ],
+        [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
+    ]
+
+    await upsert_photo_menu(
+        update,
+        context,
+        key=f'current_screen_{user_id}',
+        photo_path=C.MATERIALS_MENU_IMAGE_PATH,
+        caption=T.materials_profile_menu(),
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
+
+
+async def show_materials_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Материалы для ОГЭ", C.CB_MATERIALS)
+
+
+async def show_materials_olymp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await show_stub(update, context, "Материалы для олимпиад", C.CB_MATERIALS)
+
+
+async def show_materials_ege(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Show materials page with photo (optimized). Clean up previous materials first."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete ALL previous menus/materials
     await delete_all_menus(update, context)
+    await clear_current_screen(update, context)
     
     message_text = (
         "У нас для тебя есть множество авторских материалов, которые мы создавали с душой ❤️\n\n"
@@ -586,11 +1091,14 @@ async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     
     # Create inline keyboard with buttons
     keyboard = [
-        [InlineKeyboardButton("Сборник разговорных фраз 🗣️", callback_data="phrases")],
-        [InlineKeyboardButton("ТОП-25 Вузов РФ 🏫", callback_data="top25")],
-        [InlineKeyboardButton("Writing books📚", callback_data="writing")],
-        [InlineKeyboardButton("Magazines 📰", callback_data="magazines")],
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
+        [InlineKeyboardButton("Сборник разговорных фраз 🗣️", callback_data=C.CB_PHRASES)],
+        [InlineKeyboardButton("ТОП-25 Вузов РФ 🏫", callback_data=C.CB_TOP25)],
+        [InlineKeyboardButton("Writing books📚", callback_data=C.CB_WRITING)],
+        [InlineKeyboardButton("Magazines 📰", callback_data=C.CB_MAGAZINES)],
+        [
+            InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS),
+            InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+        ]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -602,7 +1110,7 @@ async def show_materials(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     materials_photo_path = os.path.join("materials", "материалы_фото_compressed.jpg")
     
     # OPTIMIZED: Check preloaded file_id first, then cached
-    cached_file_id = PRELOADED_FILES.get('materials_menu') or context.bot_data.get(f"file_id:{materials_photo_path}")
+    cached_file_id = context.bot_data.get(f"file_id:{materials_photo_path}")
     
     try:
         if cached_file_id:
@@ -673,6 +1181,7 @@ async def delete_previous_materials(update: Update, context: ContextTypes.DEFAUL
     prev_photo_id = context.user_data.get(f'material_photo_{user_id}')
     prev_doc_id = context.user_data.get(f'material_doc_{user_id}')
     prev_writing_id = context.user_data.get(f'material_writing_{user_id}')
+    prev_text_id = context.user_data.get(f'material_text_{user_id}')
     
     # Delete messages in parallel
     async def delete_message(msg_id):
@@ -687,6 +1196,7 @@ async def delete_previous_materials(update: Update, context: ContextTypes.DEFAUL
         delete_message(prev_photo_id),
         delete_message(prev_doc_id),
         delete_message(prev_writing_id),
+        delete_message(prev_text_id),
         return_exceptions=True
     )
     
@@ -694,6 +1204,7 @@ async def delete_previous_materials(update: Update, context: ContextTypes.DEFAUL
     context.user_data.pop(f'material_photo_{user_id}', None)
     context.user_data.pop(f'material_doc_{user_id}', None)
     context.user_data.pop(f'material_writing_{user_id}', None)
+    context.user_data.pop(f'material_text_{user_id}', None)
 
 
 async def delete_all_menus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -751,7 +1262,7 @@ async def delete_all_menus(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def handle_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send phrases collection: cover image and Yandex.Disk link (FAST!)."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -764,25 +1275,23 @@ async def handle_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # Create keyboard with download and back buttons
     keyboard = [
         [InlineKeyboardButton("Скачать 📥", url="https://disk.yandex.ru/d/WDh3HMzOMipruQ")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
     # Send photo first (cached file_id for speed)
     if os.path.exists(image_path):
-        cached_file_id = PRELOADED_FILES.get('phrases_cover') or context.bot_data.get(f"file_id:{image_path}")
+        cached_file_id = context.bot_data.get(f"file_id:{image_path}")
         if cached_file_id:
             photo_msg = await context.bot.send_photo(
                 chat_id=update.effective_chat.id,
                 photo=cached_file_id,
-                reply_markup=reply_markup,
             )
         else:
             with open(image_path, "rb") as img_file:
                 photo_msg = await context.bot.send_photo(
                     chat_id=update.effective_chat.id,
                     photo=img_file,
-                    reply_markup=reply_markup,
                 )
             if photo_msg.photo:
                 context.bot_data[f"file_id:{image_path}"] = photo_msg.photo[-1].file_id
@@ -807,7 +1316,7 @@ async def handle_phrases(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send TOP-25 universities: cover image and PDF file."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -816,11 +1325,6 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     
     # Paths to materials
     image_path = os.path.join("materials", "Обложка_вуз.png")
-    pdf_path = os.path.join("materials", "ТОП 25 университетов России by USCHOOL.pdf")
-
-    # Create keyboard with "Back" button
-    back_keyboard = [[InlineKeyboardButton("Назад ⏪", callback_data="materials")]]
-    back_reply_markup = InlineKeyboardMarkup(back_keyboard)
 
     # Send photo first (cached file_id for speed)
     if os.path.exists(image_path):
@@ -829,14 +1333,12 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             photo_msg = await context.bot.send_photo(
                 chat_id=update.effective_chat.id,
                 photo=cached_file_id,
-                reply_markup=back_reply_markup,
             )
         else:
             with open(image_path, "rb") as img_file:
                 photo_msg = await context.bot.send_photo(
                     chat_id=update.effective_chat.id,
                     photo=img_file,
-                    reply_markup=back_reply_markup,
                 )
             if photo_msg.photo:
                 context.bot_data[f"file_id:{image_path}"] = photo_msg.photo[-1].file_id
@@ -856,7 +1358,7 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     # Update keyboard to include download link
     keyboard = [
         [InlineKeyboardButton("Скачать 📥", url="https://disk.yandex.ru/d/a4R1HUh5FFatsA")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -871,7 +1373,7 @@ async def handle_top25(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def handle_writing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send Writing books message with Yandex Disk link."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -887,7 +1389,7 @@ async def handle_writing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # Create keyboard with "Забрать" button (link to Yandex Disk) and "Back" button
     keyboard = [
         [InlineKeyboardButton("Забрать 📥", url="https://disk.yandex.ru/d/vCxji0GO3gLfPQ")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -904,7 +1406,7 @@ async def handle_writing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def handle_magazines(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send Magazines message with Yandex Disk link."""
     query = update.callback_query
-    await safe_answer(query)
+    await safe_answer(query, C.TOAST_MATERIALS)
     
     # Delete previous materials if they exist
     await delete_previous_materials(update, context)
@@ -920,7 +1422,7 @@ async def handle_magazines(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     # Create keyboard with "Забрать" button (link to Yandex Disk) and "Back" button
     keyboard = [
         [InlineKeyboardButton("Забрать 📥", url="https://disk.yandex.ru/d/wpBxAvwL2gEqvA")],
-        [InlineKeyboardButton("Назад ⏪", callback_data="materials")]
+        [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_MATERIALS_EGE)]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -934,75 +1436,90 @@ async def handle_magazines(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     context.user_data[f'material_writing_{user_id}'] = magazines_msg.message_id
 
 
+async def notify_telegram_admin(context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+    """Tell the school admin about a booking. Independent of the user's screen."""
+    if not ADMIN_ID:
+        logger.warning("ADMIN_ID is empty, so the booking was not sent to an admin")
+        return
+    try:
+        await context.bot.send_message(chat_id=ADMIN_ID, text=text)
+        logger.info("Admin %s notified", ADMIN_ID)
+    except Forbidden:
+        logger.error(
+            "Admin %s has not opened this bot and pressed Start, or has blocked it. "
+            "The booking was not delivered.",
+            ADMIN_ID,
+        )
+    except Exception:
+        logger.exception("Failed to notify admin %s", ADMIN_ID)
+
+
 async def handle_book_consultation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle consultation booking: thank user and notify admin."""
     query = update.callback_query
     await safe_answer(query)
-    
+
     user = update.effective_user
     user_id = user.id
-    
-    # Delete current screen to keep chat clean
+    username = f"@{user.username}" if user.username else "Нет username"
+    await notify_telegram_admin(
+        context,
+        T.admin_booking_message(
+            user_id=user_id,
+            username=username,
+            first_name=user.first_name or "Не указано",
+            last_name=user.last_name or "Не указано",
+            language=user.language_code or "Не указан",
+            profile_hint=f"tg://user?id={user_id}",
+        ),
+    )
+
     await clear_current_screen(update, context)
-    
-    # 1. Send thank you message to the user with contact info
-    thank_you_message = T.booking_thanks(MANAGER_CONTACT)
-    
-    keyboard = [
-        [InlineKeyboardButton("Домой 🏠", callback_data="home")]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    # Send thank you message to user
-    msg = await query.message.reply_text(thank_you_message, reply_markup=reply_markup)
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=T.booking_thanks(MANAGER_CONTACT),
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)]]
+        ),
+    )
     context.user_data[f'current_screen_{user_id}'] = msg.message_id
-    
-    # 2. Send notification to admin (if ADMIN_ID is set)
-    if ADMIN_ID:
-        # Gather all available user information
-        username = f"@{user.username}" if user.username else "Нет username"
-        first_name = user.first_name if user.first_name else "Не указано"
-        last_name = user.last_name if user.last_name else "Не указано"
-        language = user.language_code if user.language_code else "Не указан"
-        
-        # Create admin notification message
-        admin_message = (
-            "🔔 <b>НОВАЯ ЗАПИСЬ НА КОНСУЛЬТАЦИЮ!</b>\n\n"
-            f"<b>User ID:</b> <code>{user_id}</code>\n"
-            f"<b>Username:</b> {username}\n"
-            f"<b>Имя:</b> {first_name}\n"
-            f"<b>Фамилия:</b> {last_name}\n"
-            f"<b>Язык:</b> {language}\n\n"
-            f"<i>Профиль:</i> tg://user?id={user_id}"
-        )
-        
-        try:
-            # Send notification to admin
-            await context.bot.send_message(
-                chat_id=ADMIN_ID,
-                text=admin_message
-            )
-            logger.info(f"✅ Admin notified about booking from user {user_id}")
-        except Exception as e:
-            logger.error(f"❌ Failed to send notification to admin: {e}", exc_info=True)
-    else:
-        logger.warning("⚠️ ADMIN_ID not set - admin notification skipped")
+
+
+async def admin_emoji_ids(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Admin sends premium emoji to the bot, the bot answers with their ids.
+
+    Runs in its own handler group, so the question flow still works as usual.
+    """
+    message = update.effective_message
+    found = message.parse_entities(["custom_emoji"]) or message.parse_caption_entities(["custom_emoji"])
+    if not found:
+        return
+    lines = [
+        f"{text} — <code>{entity.custom_emoji_id}</code>"
+        for entity, text in found.items()
+    ]
+    await message.reply_text(
+        "ID премиум-эмодзи:\n\n" + "\n".join(lines)
+        + "\n\nВставьте нужный ID в REVIEW_STAR_EMOJI_ID в core/reviews.py"
+    )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
-    help_text = (
-        "Available commands:\n"
-        "/start - Start the bot\n"
-        "/help - Show this help message\n"
-    )
-    await update.message.reply_text(help_text)
+    await update.message.reply_text(T.help_text())
 
 
 def main() -> None:
     """Start the bot with optimized settings."""
     from config import require_telegram_config
     require_telegram_config()
+    if ADMIN_ID:
+        logger.info("Bookings will be sent to Telegram admin %s", ADMIN_ID)
+    else:
+        logger.warning(
+            "ADMIN_ID is empty. Add a line ADMIN_ID=<your numeric Telegram id> to %s and restart.",
+            ENV_FILE,
+        )
     from telegram.request import HTTPXRequest
     
     # OPTIMIZED: Custom request with larger connection pool and better timeouts
@@ -1015,33 +1532,65 @@ def main() -> None:
     )
     
     defaults = Defaults(parse_mode=ParseMode.HTML)
+    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+    persistence = PicklePersistence(filepath=STATE_FILE, update_interval=30)
     application = (
         Application.builder()
         .token(BOT_TOKEN)
         .defaults(defaults)
         .request(request)  # Use optimized request
+        .persistence(persistence)
         .build()
     )
 
     # Register handlers
+    application.add_handler(CallbackQueryHandler(cancel_question_mode), group=-1)
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CallbackQueryHandler(check_subscription, pattern="^check_subscription$"))
-    application.add_handler(CallbackQueryHandler(show_reviews, pattern="^reviews$"))
-    application.add_handler(CallbackQueryHandler(show_ask_question, pattern="^ask_question$"))
-    application.add_handler(CallbackQueryHandler(start_ask_question_write, pattern="^ask_question_write$"))
-    application.add_handler(CallbackQueryHandler(show_lessons, pattern="^lessons$"))
-    application.add_handler(CallbackQueryHandler(show_about, pattern="^about$"))
-    application.add_handler(CallbackQueryHandler(show_free_consultation, pattern="^free_lesson$"))
-    application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern="^book_consultation$"))
-    application.add_handler(CallbackQueryHandler(handle_home, pattern="^home$"))
-    application.add_handler(CallbackQueryHandler(handle_join, pattern="^join$"))
-    application.add_handler(CallbackQueryHandler(show_materials, pattern="^materials$"))
-    application.add_handler(CallbackQueryHandler(handle_phrases, pattern="^phrases$"))
-    application.add_handler(CallbackQueryHandler(handle_top25, pattern="^top25$"))
-    application.add_handler(CallbackQueryHandler(handle_writing, pattern="^writing$"))
-    application.add_handler(CallbackQueryHandler(handle_magazines, pattern="^magazines$"))
+    application.add_handler(CallbackQueryHandler(show_reviews, pattern=f"^{C.CB_REVIEWS}$"))
+    application.add_handler(CallbackQueryHandler(flip_review, pattern=f"^({C.CB_REVIEW_PREV}|{C.CB_REVIEW_NEXT})$"))
+    application.add_handler(CallbackQueryHandler(handle_review_counter, pattern=f"^{C.CB_REVIEW_COUNTER}$"))
+    application.add_handler(CallbackQueryHandler(show_ask_question, pattern=f"^{C.CB_ASK_QUESTION}$"))
+    application.add_handler(CallbackQueryHandler(start_ask_question_write, pattern=f"^{C.CB_ASK_QUESTION_WRITE}$"))
+    application.add_handler(CallbackQueryHandler(show_lessons, pattern=f"^{C.CB_LESSONS}$"))
+    application.add_handler(CallbackQueryHandler(show_schedule, pattern=f"^{C.CB_SCHEDULE}$"))
+    application.add_handler(CallbackQueryHandler(show_choose_tariff, pattern=f"^{C.CB_CHOOSE_TARIFF}$"))
+    application.add_handler(CallbackQueryHandler(hide_tariff_choice, pattern=f"^{C.CB_TARIFF_BACK}$"))
+    application.add_handler(
+        CallbackQueryHandler(
+            handle_tariff_option,
+            pattern=f"^({C.CB_TARIFF_STANDARD}|{C.CB_TARIFF_PRO}|{C.CB_TARIFF_VIP})$",
+        )
+    )
+    application.add_handler(CallbackQueryHandler(handle_tariff_detail_back, pattern=f"^{C.CB_TARIFF_DETAIL_BACK}$"))
+    application.add_handler(CallbackQueryHandler(handle_tariff_signup, pattern=f"^{C.CB_TARIFF_SIGNUP}$"))
+    application.add_handler(CallbackQueryHandler(show_about, pattern=f"^{C.CB_ABOUT}$"))
+    application.add_handler(CallbackQueryHandler(show_free_consultation, pattern=f"^{C.CB_FREE_LESSON}$"))
+    application.add_handler(CallbackQueryHandler(handle_book_consultation, pattern=f"^{C.CB_BOOK_CONSULTATION}$"))
+    application.add_handler(CallbackQueryHandler(handle_home, pattern=f"^{C.CB_HOME}$"))
+    application.add_handler(CallbackQueryHandler(handle_join, pattern=f"^{C.CB_JOIN}$"))
+    application.add_handler(CallbackQueryHandler(show_course_menu, pattern=f"^{C.CB_COURSE}$"))
+    application.add_handler(CallbackQueryHandler(show_course_ege, pattern=f"^{C.CB_COURSE_EGE}$"))
+    application.add_handler(CallbackQueryHandler(show_course_oge, pattern=f"^{C.CB_COURSE_OGE}$"))
+    application.add_handler(CallbackQueryHandler(show_course_olymp, pattern=f"^{C.CB_COURSE_OLYMP}$"))
+    application.add_handler(CallbackQueryHandler(show_materials, pattern=f"^{C.CB_MATERIALS}$"))
+    application.add_handler(CallbackQueryHandler(show_materials_ege, pattern=f"^{C.CB_MATERIALS_EGE}$"))
+    application.add_handler(CallbackQueryHandler(show_materials_oge, pattern=f"^{C.CB_MATERIALS_OGE}$"))
+    application.add_handler(CallbackQueryHandler(show_materials_olymp, pattern=f"^{C.CB_MATERIALS_OLYMP}$"))
+    application.add_handler(CallbackQueryHandler(handle_phrases, pattern=f"^{C.CB_PHRASES}$"))
+    application.add_handler(CallbackQueryHandler(handle_top25, pattern=f"^{C.CB_TOP25}$"))
+    application.add_handler(CallbackQueryHandler(handle_writing, pattern=f"^{C.CB_WRITING}$"))
+    application.add_handler(CallbackQueryHandler(handle_magazines, pattern=f"^{C.CB_MAGAZINES}$"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_user_question_message))
+    if ADMIN_ID:
+        application.add_handler(
+            MessageHandler(
+                filters.User(user_id=ADMIN_ID)
+                & (filters.Entity("custom_emoji") | filters.CaptionEntity("custom_emoji")),
+                admin_emoji_ids,
+            ),
+            group=1,
+        )
 
     # Run the bot until the user presses Ctrl-C
     logger.info("Bot is starting...")

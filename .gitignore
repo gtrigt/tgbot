@@ -26,3 +26,6 @@ venv.bak/
 .DS_Store
 Thumbs.db
 
+
+# Bot state saved between restarts
+data/
