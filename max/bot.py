@@ -20,7 +20,6 @@ from config import (
     MAX_BOT_TOKEN,
     MAX_CHANNEL_ID,
     MAX_CHANNEL_LINK,
-    MAX_MANAGER_CONTACT,
     WEBHOOK_HOST,
     WEBHOOK_PATH,
     WEBHOOK_PORT,
@@ -811,7 +810,7 @@ def build_dispatcher() -> Dispatcher:
             bot,
             chat_id=chat_id,
             user_id=user_id,
-            text=T.course_booking_thanks(MAX_MANAGER_CONTACT),
+            text=T.max_booking_thanks(),
             keyboard=_home_keyboard(),
         )
 
@@ -968,7 +967,7 @@ def build_dispatcher() -> Dispatcher:
             bot,
             chat_id=chat_id,
             user_id=user_id or chat_id,
-            text=T.booking_thanks(MAX_MANAGER_CONTACT),
+            text=T.max_booking_thanks(),
             keyboard=_home_keyboard(),
         )
 

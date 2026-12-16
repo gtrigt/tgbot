@@ -396,6 +396,20 @@ def tariff_schedule_caption(tariff: str, *, for_max: bool = False) -> str:
     return tariff_standard_schedule(for_max=for_max)
 
 
+# MAX does not give the bot the user's phone number, so we ask them to call.
+MAX_BOOKING_PHONE = "89172676373"
+
+
+def max_booking_thanks() -> str:
+    """Shown in MAX after any booking: consultation or course."""
+    return (
+        "К сожалению, так как в Максе мы не можем получить Ваш номер, очень просим "
+        f"позвонить нам <b>{MAX_BOOKING_PHONE}</b>, чтобы мы могли с вами связаться! 🙋🏻‍♂️\n\n"
+        "Благодарим вам за заявку и Хорошего дня!\n"
+        "С нетерпением ждем вашего звонка/сообщения!"
+    )
+
+
 def course_booking_thanks(manager_contact: str) -> str:
     return (
         "Благодарим за запись на курс 🌟\n"
