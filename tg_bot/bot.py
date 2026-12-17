@@ -707,6 +707,31 @@ def tariff_choice_keyboard(*, custom_emoji: bool = True) -> InlineKeyboardMarkup
     )
 
 
+def course_olymp_keyboard() -> InlineKeyboardMarkup:
+    """Buttons under the olympiad tariff text, like the ЕГЭ screen."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(C.BTN_CHOOSE_TARIFF, callback_data=C.CB_OLYMP_CHOOSE_TARIFF)],
+            [InlineKeyboardButton(C.BTN_FREE_LESSON, callback_data=C.CB_FREE_LESSON)],
+            [
+                InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_COURSE),
+                InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
+            ],
+        ]
+    )
+
+
+def olymp_tariff_choice_keyboard() -> InlineKeyboardMarkup:
+    """Replaces the olympiad buttons in place. The message text stays as it is."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(C.BTN_OLYMP_TARIFF_BASIC, callback_data=C.CB_OLYMP_TARIFF_BASIC)],
+            [InlineKeyboardButton(C.BTN_OLYMP_TARIFF_PRO, callback_data=C.CB_OLYMP_TARIFF_PRO)],
+            [InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_OLYMP_TARIFF_BACK)],
+        ]
+    )
+
+
 async def show_course_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Ask which exam the user is preparing for before signing up for a course."""
     query = update.callback_query
@@ -784,7 +809,47 @@ async def show_course_oge(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def show_course_olymp(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_stub(update, context, "Подготовка к олимпиадам", C.CB_COURSE)
+    """Olympiad tariffs: Базовый and Про on one screen."""
+    query = update.callback_query
+    await safe_answer(query, C.TOAST_COURSE)
+
+    await reset_screens(update, context)
+    await show_typing(update, context)
+
+    user_id = update.effective_user.id
+    remember_section(context, user_id, C.CB_COURSE_OLYMP)
+    msg = await query.message.reply_text(T.course_olymp_page(), reply_markup=course_olymp_keyboard())
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
+
+
+async def show_olymp_choose_tariff(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Keep the olympiad text and show Базовый / Про instead."""
+    query = update.callback_query
+    await safe_answer(query)
+    keyboard = olymp_tariff_choice_keyboard()
+    await _swap_reply_markup(query, keyboard, keyboard)
+
+
+async def hide_olymp_tariff_choice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Return the original buttons under the same olympiad message."""
+    query = update.callback_query
+    await safe_answer(query)
+    keyboard = course_olymp_keyboard()
+    await _swap_reply_markup(query, keyboard, keyboard)
+
+
+async def handle_olymp_tariff_detail_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Leave the olympiad schedule and return to Базовый / Про."""
+    query = update.callback_query
+    await safe_answer(query)
+    await clear_current_screen(update, context)
+    user_id = update.effective_user.id
+    msg = await context.bot.send_message(
+        chat_id=update.effective_chat.id,
+        text=T.course_olymp_page(),
+        reply_markup=olymp_tariff_choice_keyboard(),
+    )
+    context.user_data[f'current_screen_{user_id}'] = msg.message_id
 
 
 async def show_schedule(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -857,13 +922,13 @@ async def hide_tariff_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await _swap_reply_markup(query, course_ege_keyboard(), course_ege_keyboard())
 
 
-def tariff_detail_keyboard() -> InlineKeyboardMarkup:
+def tariff_detail_keyboard(back_callback: str = C.CB_TARIFF_DETAIL_BACK) -> InlineKeyboardMarkup:
     """Under the schedule: sign up, then back to the tariff list and home."""
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton(C.BTN_TARIFF_SIGNUP, callback_data=C.CB_TARIFF_SIGNUP)],
             [
-                InlineKeyboardButton(C.BTN_BACK, callback_data=C.CB_TARIFF_DETAIL_BACK),
+                InlineKeyboardButton(C.BTN_BACK, callback_data=back_callback),
                 InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME),
             ],
         ]
@@ -901,13 +966,18 @@ async def handle_tariff_option(update: Update, context: ContextTypes.DEFAULT_TYP
         C.CB_TARIFF_STANDARD: "Стандарт",
         C.CB_TARIFF_PRO: "Про",
         C.CB_TARIFF_VIP: "VIP",
+        C.CB_OLYMP_TARIFF_BASIC: C.OLYMP_TARIFF_BASIC,
+        C.CB_OLYMP_TARIFF_PRO: C.OLYMP_TARIFF_PRO,
     }.get(query.data, "Стандарт")
+    is_olymp = tariff in (C.OLYMP_TARIFF_BASIC, C.OLYMP_TARIFF_PRO)
     context.user_data[f'chosen_tariff_{user_id}'] = tariff
     photo_path = C.tariff_schedule_photo(tariff)
     caption = T.tariff_schedule_caption(tariff)
 
     await clear_current_screen(update, context)
-    keyboard = tariff_detail_keyboard()
+    keyboard = tariff_detail_keyboard(
+        C.CB_OLYMP_TARIFF_DETAIL_BACK if is_olymp else C.CB_TARIFF_DETAIL_BACK
+    )
     chat_id = update.effective_chat.id
     try:
         msg = await send_cached_photo(
@@ -1563,6 +1633,17 @@ def main() -> None:
         )
     )
     application.add_handler(CallbackQueryHandler(handle_tariff_detail_back, pattern=f"^{C.CB_TARIFF_DETAIL_BACK}$"))
+    application.add_handler(CallbackQueryHandler(show_olymp_choose_tariff, pattern=f"^{C.CB_OLYMP_CHOOSE_TARIFF}$"))
+    application.add_handler(CallbackQueryHandler(hide_olymp_tariff_choice, pattern=f"^{C.CB_OLYMP_TARIFF_BACK}$"))
+    application.add_handler(
+        CallbackQueryHandler(
+            handle_tariff_option,
+            pattern=f"^({C.CB_OLYMP_TARIFF_BASIC}|{C.CB_OLYMP_TARIFF_PRO})$",
+        )
+    )
+    application.add_handler(
+        CallbackQueryHandler(handle_olymp_tariff_detail_back, pattern=f"^{C.CB_OLYMP_TARIFF_DETAIL_BACK}$")
+    )
     application.add_handler(CallbackQueryHandler(handle_tariff_signup, pattern=f"^{C.CB_TARIFF_SIGNUP}$"))
     application.add_handler(CallbackQueryHandler(show_about, pattern=f"^{C.CB_ABOUT}$"))
     application.add_handler(CallbackQueryHandler(show_free_consultation, pattern=f"^{C.CB_FREE_LESSON}$"))

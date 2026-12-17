@@ -11,7 +11,12 @@ _SCHEDULE_FILENAMES = {
     "Стандарт": "Standart_schedule.png",
     "Про": "Pro_schedule.png",
     "VIP": "VIP_schedule.png",
+    "Олимпиады: Базовый": "Olymp_Basic_schedule.jpg",
+    "Олимпиады: Про": "Olymp_Pro_schedule.jpg",
 }
+# Olympiad tariff names. The admin sees them in the booking, so they say "Олимпиады".
+OLYMP_TARIFF_BASIC = "Олимпиады: Базовый"
+OLYMP_TARIFF_PRO = "Олимпиады: Про"
 # Screen photos. Filenames match the files on the server.
 PHOTO_MAIN_MENU = "Ushool.png"
 PHOTO_CONSULTATION = "freelesson.png"
@@ -135,6 +140,13 @@ CB_TARIFF_BACK = "tariff_back"
 CB_TARIFF_SIGNUP = "tariff_signup"
 CB_TARIFF_DETAIL_BACK = "tariff_detail_back"
 
+# Olympiad tariffs: same flow as ЕГЭ, own buttons so «Назад» returns to olympiads
+CB_OLYMP_CHOOSE_TARIFF = "olymp_choose_tariff"
+CB_OLYMP_TARIFF_BACK = "olymp_tariff_back"
+CB_OLYMP_TARIFF_BASIC = "olymp_tariff_basic"
+CB_OLYMP_TARIFF_PRO = "olymp_tariff_pro"
+CB_OLYMP_TARIFF_DETAIL_BACK = "olymp_tariff_detail_back"
+
 # Reviews carousel
 CB_REVIEW_PREV = "review_prev"
 CB_REVIEW_NEXT = "review_next"
@@ -149,6 +161,8 @@ BTN_TARIFF_STANDARD = "Стандарт 🍏"
 BTN_TARIFF_PRO = "Про 🫐"
 BTN_TARIFF_VIP = "VIP 🎁"
 BTN_TARIFF_SIGNUP = "Записаться ✅"
+BTN_OLYMP_TARIFF_BASIC = "Базовый 🍏"
+BTN_OLYMP_TARIFF_PRO = "Про 🫐"
 # Custom emoji icons on Стандарт / Про / VIP. Telegram draws this icon before the label.
 EMOJI_BTN_TARIFF_STANDARD = "5235745573990054257"
 EMOJI_BTN_TARIFF_PRO = "5237847848812298572"

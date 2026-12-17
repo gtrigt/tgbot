@@ -186,11 +186,34 @@ def _ege_keyboard() -> dict[str, Any]:
     )
 
 
-def _tariff_detail_keyboard() -> dict[str, Any]:
+def _olymp_keyboard() -> dict[str, Any]:
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_CHOOSE_TARIFF, C.CB_OLYMP_CHOOSE_TARIFF)
+        .callback(C.BTN_FREE_LESSON, C.CB_FREE_LESSON)
+        .callback(C.BTN_BACK, C.CB_COURSE)
+        .callback(C.BTN_HOME, C.CB_HOME)
+        .adjust(1, 1, 2)
+        .as_markup()
+    )
+
+
+def _olymp_tariff_choice_keyboard() -> dict[str, Any]:
+    return (
+        InlineKeyboardBuilder()
+        .callback(C.BTN_OLYMP_TARIFF_BASIC, C.CB_OLYMP_TARIFF_BASIC)
+        .callback(C.BTN_OLYMP_TARIFF_PRO, C.CB_OLYMP_TARIFF_PRO)
+        .callback(C.BTN_BACK, C.CB_OLYMP_TARIFF_BACK)
+        .adjust(1, 1, 1)
+        .as_markup()
+    )
+
+
+def _tariff_detail_keyboard(back_callback: str = C.CB_TARIFF_DETAIL_BACK) -> dict[str, Any]:
     return (
         InlineKeyboardBuilder()
         .callback(C.BTN_TARIFF_SIGNUP, C.CB_TARIFF_SIGNUP)
-        .callback(C.BTN_BACK, C.CB_TARIFF_DETAIL_BACK)
+        .callback(C.BTN_BACK, back_callback)
         .callback(C.BTN_HOME, C.CB_HOME)
         .adjust(1, 2)
         .as_markup()
@@ -209,7 +232,12 @@ def _tariff_choice_keyboard() -> dict[str, Any]:
     )
 
 
-async def _swap_ege_keyboard(bot: Bot, user_id: int | None, keyboard: dict[str, Any]) -> None:
+async def _swap_ege_keyboard(
+    bot: Bot,
+    user_id: int | None,
+    keyboard: dict[str, Any],
+    text: str | None = None,
+) -> None:
     """Keep the tariff text and replace only its buttons."""
     if user_id is None:
         return
@@ -220,7 +248,7 @@ async def _swap_ege_keyboard(bot: Bot, user_id: int | None, keyboard: dict[str, 
     try:
         await bot.edit_message(
             message_id=str(message_id),
-            text=T.course_ege_page(for_max=True),
+            text=text if text is not None else T.course_ege_page(for_max=True),
             keyboard=keyboard,
             format=HTML,
             notify=False,
@@ -600,6 +628,18 @@ def build_dispatcher() -> Dispatcher:
             keyboard=_ege_keyboard(),
         )
 
+    async def show_course_olymp(bot: Bot, chat_id: int, user_id: int) -> None:
+        await _clear_screen(bot, user_id)
+        _remember_section(user_id, C.CB_COURSE_OLYMP)
+        await _typing(bot, chat_id)
+        await _send_text(
+            bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.course_olymp_page(),
+            keyboard=_olymp_keyboard(),
+        )
+
     async def show_materials(bot: Bot, chat_id: int, user_id: int) -> None:
         await _clear_screen(bot, user_id)
         await _send_photo(
@@ -758,7 +798,7 @@ def build_dispatcher() -> Dispatcher:
             return
         await _swap_ege_keyboard(event.bot, user_id or chat_id, _ege_keyboard())
 
-    async def show_tariff_detail(event, tariff: str) -> None:
+    async def show_tariff_detail(event, tariff: str, back_callback: str = C.CB_TARIFF_DETAIL_BACK) -> None:
         """Schedule photo and text. The admin is notified only from «Записаться»."""
         bot = event.bot
         chat_id, user_id = await _ack(event)
@@ -768,7 +808,7 @@ def build_dispatcher() -> Dispatcher:
         _state(user_id)["chosen_tariff"] = tariff
         await _clear_screen(bot, user_id)
         caption = T.tariff_schedule_caption(tariff, for_max=True)
-        keyboard = _tariff_detail_keyboard()
+        keyboard = _tariff_detail_keyboard(back_callback)
         _, attachment = await _upload_jpeg(bot, C.tariff_schedule_photo(tariff))
         response = await bot.send_message(
             chat_id=chat_id,
@@ -841,6 +881,45 @@ def build_dispatcher() -> Dispatcher:
             keyboard=_tariff_choice_keyboard(),
         )
 
+    @dp.message_callback(CallbackData(C.CB_OLYMP_CHOOSE_TARIFF))
+    async def on_olymp_choose_tariff(event):
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
+            return
+        await _swap_ege_keyboard(
+            event.bot, user_id or chat_id, _olymp_tariff_choice_keyboard(), T.course_olymp_page()
+        )
+
+    @dp.message_callback(CallbackData(C.CB_OLYMP_TARIFF_BACK))
+    async def on_olymp_tariff_back(event):
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
+            return
+        await _swap_ege_keyboard(event.bot, user_id or chat_id, _olymp_keyboard(), T.course_olymp_page())
+
+    @dp.message_callback(CallbackData(C.CB_OLYMP_TARIFF_BASIC))
+    async def on_olymp_tariff_basic(event):
+        await show_tariff_detail(event, C.OLYMP_TARIFF_BASIC, C.CB_OLYMP_TARIFF_DETAIL_BACK)
+
+    @dp.message_callback(CallbackData(C.CB_OLYMP_TARIFF_PRO))
+    async def on_olymp_tariff_pro(event):
+        await show_tariff_detail(event, C.OLYMP_TARIFF_PRO, C.CB_OLYMP_TARIFF_DETAIL_BACK)
+
+    @dp.message_callback(CallbackData(C.CB_OLYMP_TARIFF_DETAIL_BACK))
+    async def on_olymp_tariff_detail_back(event):
+        chat_id, user_id = await _ack(event)
+        if chat_id is None:
+            return
+        user_id = user_id or chat_id
+        await _clear_screen(event.bot, user_id)
+        await _send_text(
+            event.bot,
+            chat_id=chat_id,
+            user_id=user_id,
+            text=T.course_olymp_page(),
+            keyboard=_olymp_tariff_choice_keyboard(),
+        )
+
     @dp.message_callback(CallbackData(C.CB_TARIFF_SIGNUP))
     async def on_tariff_signup(event):
         await book_course(event)
@@ -868,10 +947,10 @@ def build_dispatcher() -> Dispatcher:
 
     @dp.message_callback(CallbackData(C.CB_COURSE_OLYMP))
     async def on_course_olymp(event):
-        chat_id, user_id = await _ack(event, C.TOAST_SOON)
+        chat_id, user_id = await _ack(event, C.TOAST_COURSE)
         if chat_id is None:
             return
-        await show_stub(event.bot, chat_id, user_id or chat_id, "Подготовка к олимпиадам", C.CB_COURSE)
+        await show_course_olymp(event.bot, chat_id, user_id or chat_id)
 
     @dp.message_callback(CallbackData(C.CB_FREE_LESSON))
     async def on_free_lesson(event):

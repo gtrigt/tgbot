@@ -2,7 +2,7 @@
 
 import html
 
-from core.constants import SITE_URL
+from core.constants import OLYMP_TARIFF_BASIC, OLYMP_TARIFF_PRO, SITE_URL
 
 
 def _esc(value: object) -> str:
@@ -387,6 +387,8 @@ def tariff_vip_schedule(*, for_max: bool = False) -> str:
 
 
 def tariff_schedule_caption(tariff: str, *, for_max: bool = False) -> str:
+    if tariff in (OLYMP_TARIFF_BASIC, OLYMP_TARIFF_PRO):
+        return olymp_tariff_caption(tariff)
     if tariff == "Стандарт":
         return tariff_standard_schedule(for_max=for_max)
     if tariff == "Про":
@@ -394,6 +396,81 @@ def tariff_schedule_caption(tariff: str, *, for_max: bool = False) -> str:
     if tariff == "VIP":
         return tariff_vip_schedule(for_max=for_max)
     return tariff_standard_schedule(for_max=for_max)
+
+
+# --- Олимпиады (ВсОШ и перечневые) ---
+# Formatting follows the screenshot: bold names, prices and key words,
+# italic bullet lines. The same markup works in Telegram and MAX.
+
+def _olymp_english_lessons() -> str:
+    return (
+        "• <i>отработка лексики и грамматики</i>\n"
+        "• <i>олимпиадных заданий</i>\n"
+        "• <i>форматов Writing, и тд.</i>"
+    )
+
+
+def _olymp_country_study_topics(history_end: str = ".") -> str:
+    return (
+        f"• <i>разбор истории США, Великобритании и тд{history_end}</i>\n"
+        "• <i>Литературы</i>\n"
+        "• <i>И остальной, бережно отобранной информации, которыя необходима "
+        "для результативного написания олимпиад</i>"
+    )
+
+
+def _olymp_basic_block() -> str:
+    return (
+        "<b>Базовый - 9.990 руб/месяц</b>\n"
+        "- Еженедельно у вас проходит <b>2 занятия</b> Английского, в которые входит:\n"
+        f"{_olymp_english_lessons()}\n\n"
+        "- Также 1 занятие <b>CountryStudy</b> раз в 2 недели, куда входит:\n"
+        f"{_olymp_country_study_topics()}\n\n"
+        "- Помощь с подбором перечневых олимпиад\n\n"
+        "- А также создание полезных шпаргалок 🤫"
+    )
+
+
+def _olymp_pro_block() -> str:
+    return (
+        "<b>Про - 12.990 руб/месяц</b>\n\n"
+        "- Еженедельно проходит <b>3 занятия</b>, которые включают <b>2 занятия</b> "
+        "Английского, в которые входит:\n"
+        f"{_olymp_english_lessons()}\n\n"
+        "- Также 1 занятие <b>CountryStudy</b>\n"
+        f"{_olymp_country_study_topics(history_end='')}\n\n"
+        "- <b>Speaking Club</b> (1 занятие в месяц)\n\n"
+        "- <b>Reading Club</b> (1 занятие в месяц)\n\n"
+        "- Помощь с подбором Олимпиад + регистрация + создание <b>личного файла</b> "
+        "со всеми важными сроками\n\n"
+        "- <b>Зачеты</b> по пройденным темам за месяц 📖\n\n"
+        "- <b>+2 занятия</b> в месяц, где мы разбираем олимпиадные задания "
+        "повышенной сложности ⬆️\n\n"
+        "- А также создание полезных шпаргалок 🤫"
+    )
+
+
+def _olymp_schedule_note() -> str:
+    return "Расписание согласуется лично при создании группы!)"
+
+
+def course_olymp_page() -> str:
+    """Both olympiad tariffs on one screen, like the ЕГЭ tariff page."""
+    return (
+        "При подготовке ко ВсОШ и Перечневым Олимпиадам у нас есть 2 тарифа:\n\n"
+        f"{_olymp_basic_block()}\n\n"
+        f"{_olymp_pro_block()}\n\n\n"
+        f"{_olymp_schedule_note()}"
+    )
+
+
+def olymp_tariff_caption(tariff: str) -> str:
+    """Caption under the BASIC / PRO schedule picture."""
+    block = _olymp_pro_block() if tariff == OLYMP_TARIFF_PRO else _olymp_basic_block()
+    return (
+        f"{block}\n\n"
+        f"{_olymp_schedule_note()}"
+    )
 
 
 # MAX does not give the bot the user's phone number, so we ask them to call.
