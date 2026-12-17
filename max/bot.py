@@ -646,7 +646,9 @@ def build_dispatcher() -> Dispatcher:
             user_id=user_id,
             photo_path=C.MATERIALS_MENU_IMAGE_PATH,
             caption=T.materials_profile_menu(),
-            keyboard=_profile_keyboard(C.CB_MATERIALS_EGE, C.CB_MATERIALS_OGE, C.CB_MATERIALS_OLYMP),
+            keyboard=_profile_keyboard(
+                C.CB_MATERIALS_EGE, C.CB_MATERIALS_OGE, C.CB_MATERIALS_OLYMP, olymp_first=True
+            ),
         )
 
     async def show_materials_ege(bot: Bot, chat_id: int, user_id: int) -> None:
