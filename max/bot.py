@@ -344,17 +344,15 @@ def _home_keyboard() -> dict[str, Any]:
     return InlineKeyboardBuilder().callback(C.BTN_HOME, C.CB_HOME).as_markup()
 
 
-def _profile_keyboard(ege: str, oge: str, olymp: str) -> dict[str, Any]:
+def _profile_keyboard(ege: str, oge: str, olymp: str, *, olymp_first: bool = False) -> dict[str, Any]:
     """Three exam profiles in a row plus a way home."""
-    return (
-        InlineKeyboardBuilder()
-        .callback(C.BTN_EGE, ege)
-        .callback(C.BTN_OGE, oge)
-        .callback(C.BTN_OLYMP, olymp)
-        .callback(C.BTN_HOME, C.CB_HOME)
-        .adjust(3, 1)
-        .as_markup()
-    )
+    profiles = [(C.BTN_EGE, ege), (C.BTN_OGE, oge), (C.BTN_OLYMP, olymp)]
+    if olymp_first:
+        profiles.insert(0, profiles.pop())
+    builder = InlineKeyboardBuilder()
+    for label, payload in profiles:
+        builder.callback(label, payload)
+    return builder.callback(C.BTN_HOME, C.CB_HOME).adjust(3, 1).as_markup()
 
 
 def _stub_keyboard(back_callback: str) -> dict[str, Any]:
@@ -612,7 +610,7 @@ def build_dispatcher() -> Dispatcher:
             chat_id=chat_id,
             user_id=user_id,
             text=T.course_menu(),
-            keyboard=_profile_keyboard(C.CB_COURSE_EGE, C.CB_COURSE_OGE, C.CB_COURSE_OLYMP),
+            keyboard=_profile_keyboard(C.CB_COURSE_EGE, C.CB_COURSE_OGE, C.CB_COURSE_OLYMP, olymp_first=True),
         )
 
     async def show_course_ege(bot: Bot, chat_id: int, user_id: int) -> None:

@@ -421,7 +421,7 @@ def _olymp_country_study_topics(history_end: str = ".") -> str:
 
 def _olymp_basic_block() -> str:
     return (
-        "<b>Базовый - 9.990 руб/месяц</b>\n"
+        "<b>БАЗОВЫЙ - 9.990 руб/месяц</b>\n"
         "- Еженедельно у вас проходит <b>2 занятия</b> Английского, в которые входит:\n"
         f"{_olymp_english_lessons()}\n\n"
         "- Также 1 занятие <b>CountryStudy</b> раз в 2 недели, куда входит:\n"
@@ -433,7 +433,7 @@ def _olymp_basic_block() -> str:
 
 def _olymp_pro_block() -> str:
     return (
-        "<b>Про - 12.990 руб/месяц</b>\n\n"
+        "<b>ПРО - 12.990 руб/месяц</b>\n\n"
         "- Еженедельно проходит <b>3 занятия</b>, которые включают <b>2 занятия</b> "
         "Английского, в которые входит:\n"
         f"{_olymp_english_lessons()}\n\n"

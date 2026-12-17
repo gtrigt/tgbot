@@ -742,9 +742,9 @@ async def show_course_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     user_id = update.effective_user.id
     keyboard = [
         [
+            InlineKeyboardButton(C.BTN_OLYMP, callback_data=C.CB_COURSE_OLYMP),
             InlineKeyboardButton(C.BTN_EGE, callback_data=C.CB_COURSE_EGE),
             InlineKeyboardButton(C.BTN_OGE, callback_data=C.CB_COURSE_OGE),
-            InlineKeyboardButton(C.BTN_OLYMP, callback_data=C.CB_COURSE_OLYMP),
         ],
         [InlineKeyboardButton(C.BTN_HOME, callback_data=C.CB_HOME)],
     ]
